@@ -1,9 +1,7 @@
 """
 portal_entrada.py
-Experiencia de entrada estilo Vercel/Linear para Insolvencia OS:
-1. Landing publica (Inicio) + Apartado de Planes y Compra (antes del login)
-2. Login minimalista + Recuperacion de contrasena con codigo OTP de 6 digitos al correo
-3. Sesion persistente al recargar (F5) con cierre automatico por 10 min de inactividad
+Experiencia publica + login + sesion persistente (10 min) + OTP + verificacion de correo en perfil.
+Usa el mismo sistema visual unificado de estilos_walaw.py (estilo Vercel / Linear).
 """
 
 from __future__ import annotations
@@ -16,13 +14,18 @@ from typing import Callable
 
 import streamlit as st
 
-TIMEOUT_INACTIVIDAD_SEG = 10 * 60  # 10 minutos
-OTP_EXPIRACION_SEG = 10 * 60       # 10 minutos
+from estilos_walaw import aplicar_tema_walaw
+
+TIMEOUT_INACTIVIDAD_SEG = 10 * 60
+OTP_EXPIRACION_SEG = 10 * 60
 
 
 def _clave_firma_sesion(mf_mod) -> bytes:
-    """Deriva una clave secreta del entorno para firmar tokens de sesion."""
-    base = str(mf_mod._secreto("session_secret", "")) or str(mf_mod._secreto("gmail_app_password", "")) or "insolvencia_os_key_2026"
+    base = (
+        str(mf_mod._secreto("session_secret", ""))
+        or str(mf_mod._secreto("gmail_app_password", ""))
+        or "insolvencia_os_key_2026"
+    )
     return hashlib.sha256(base.encode("utf-8")).digest()
 
 
@@ -36,13 +39,10 @@ def _verificar_token(raw: str, mf_mod) -> str | None:
         return None
     payload, sig = raw.rsplit(".", 1)
     esperado = hmac.new(_clave_firma_sesion(mf_mod), payload.encode("utf-8"), hashlib.sha256).hexdigest()[:20]
-    if hmac.compare_digest(sig, esperado):
-        return payload
-    return None
+    return payload if hmac.compare_digest(sig, esperado) else None
 
 
 def guardar_sesion_en_url(codigo: str, usuario: str, token: str, pagina: str, mf_mod) -> None:
-    """Persiste la sesion firmada en query_params para sobrevivir recargas (F5)."""
     ts = int(time.time())
     payload = f"{codigo}|{usuario}|{token}|{ts}"
     st.query_params["s"] = _firmar_token(payload, mf_mod)
@@ -57,12 +57,7 @@ def limpiar_sesion_url() -> None:
 
 
 def restaurar_o_expirar_sesion(mf_mod, leer_tabla_fn, cols_usr: list, cerrar_sesion_fn: Callable) -> None:
-    """
-    - Si ya esta autenticado: verifica inactividad de 10 minutos y actualiza el timestamp.
-    - Si NO esta autenticado (ej. tras presionar F5): intenta restaurar desde query_params.
-    """
     ahora = int(time.time())
-
     if st.session_state.get("autenticado"):
         raw = st.query_params.get("s", "")
         payload = _verificar_token(raw, mf_mod)
@@ -79,22 +74,17 @@ def restaurar_o_expirar_sesion(mf_mod, leer_tabla_fn, cols_usr: list, cerrar_ses
                     cerrar_sesion_fn()
                     st.session_state["timeout_msg"] = "Tu sesión se cerró automáticamente tras 10 minutos de inactividad."
                     st.rerun()
-                # Renovar timestamp y mantener pagina actual
-                pagina = st.session_state.get("pagina_actual", "Dashboard")
-                guardar_sesion_en_url(codigo, usuario, tok, pagina, mf_mod)
+                guardar_sesion_en_url(codigo, usuario, tok, st.session_state.get("pagina_actual", "Dashboard"), mf_mod)
         else:
-            # Si venia de un login recien hecho y aun no tenia ?s=
             codigo_act = (st.session_state.get("firma_ctx") or {}).get("codigo", "")
             if not codigo_act and st.session_state.get("es_superadmin"):
                 codigo_act = mf_mod.codigo_superadmin()
             tok = st.session_state.get("session_token", "")
             usr = st.session_state.get("usuario_actual", "")
-            pag = st.session_state.get("pagina_actual", "Dashboard")
             if codigo_act and usr:
-                guardar_sesion_en_url(codigo_act, usr, tok or "sa", pag, mf_mod)
+                guardar_sesion_en_url(codigo_act, usr, tok or "sa", st.session_state.get("pagina_actual", "Dashboard"), mf_mod)
         return
 
-    # Intentar restaurar tras F5
     raw = st.query_params.get("s", "")
     if not raw:
         return
@@ -102,19 +92,16 @@ def restaurar_o_expirar_sesion(mf_mod, leer_tabla_fn, cols_usr: list, cerrar_ses
     if not payload:
         limpiar_sesion_url()
         return
-
     partes = payload.split("|")
     if len(partes) != 4:
         limpiar_sesion_url()
         return
-
     codigo, usuario, tok, ts_str = partes
     try:
         ultimo = int(ts_str)
     except ValueError:
         limpiar_sesion_url()
         return
-
     if ahora - ultimo > TIMEOUT_INACTIVIDAD_SEG:
         limpiar_sesion_url()
         st.session_state["timeout_msg"] = "Tu sesión se cerró automáticamente tras 10 minutos de inactividad."
@@ -123,20 +110,13 @@ def restaurar_o_expirar_sesion(mf_mod, leer_tabla_fn, cols_usr: list, cerrar_ses
     try:
         if codigo == mf_mod.codigo_superadmin():
             st.session_state.update(
-                autenticado=True,
-                es_superadmin=True,
-                usuario_actual=usuario,
-                rol_actual="Superadministrador",
-                alias_actual="Superadmin",
-                firma_ctx={},
-                avatar_path="",
-                session_token="",
-                debe_cambiar_clave=False,
+                autenticado=True, es_superadmin=True, usuario_actual=usuario,
+                rol_actual="Superadministrador", alias_actual="Superadmin",
+                firma_ctx={}, avatar_path="", session_token="", debe_cambiar_clave=False,
                 pagina_actual=st.query_params.get("p", "Dashboard"),
             )
             guardar_sesion_en_url(codigo, usuario, "sa", st.session_state.pagina_actual, mf_mod)
             return
-
         firma = mf_mod.obtener_firma(codigo=codigo, fresco=False)
         if not firma:
             limpiar_sesion_url()
@@ -144,27 +124,17 @@ def restaurar_o_expirar_sesion(mf_mod, leer_tabla_fn, cols_usr: list, cerrar_ses
         st.session_state.firma_ctx = firma
         df_u = leer_tabla_fn("usuarios", cols_usr).astype(object)
         m = df_u["Usuario"].astype(str).str.lower() == usuario.lower()
-        if not m.any():
+        if not m.any() or str(df_u[m].iloc[0].get("Session_Token", "")) != tok:
             st.session_state.firma_ctx = {}
             limpiar_sesion_url()
             return
         fila = df_u[m].iloc[0]
-        if str(fila.get("Session_Token", "")) != tok:
-            st.session_state.firma_ctx = {}
-            limpiar_sesion_url()
-            return
-
         pagina = st.query_params.get("p", "Dashboard")
         st.session_state.update(
-            autenticado=True,
-            es_superadmin=False,
-            usuario_actual=str(fila["Usuario"]),
-            rol_actual=str(fila["Rol"]),
-            alias_actual=str(fila.get("Alias", usuario)) or usuario,
-            avatar_path=str(fila.get("Avatar_Path", "")),
-            session_token=tok,
-            debe_cambiar_clave=str(fila.get("Cambiar_Clave", "")) == "Si",
-            pagina_actual=pagina,
+            autenticado=True, es_superadmin=False, usuario_actual=str(fila["Usuario"]),
+            rol_actual=str(fila["Rol"]), alias_actual=str(fila.get("Alias", usuario)) or usuario,
+            avatar_path=str(fila.get("Avatar_Path", "")), session_token=tok,
+            debe_cambiar_clave=str(fila.get("Cambiar_Clave", "")) == "Si", pagina_actual=pagina,
         )
         guardar_sesion_en_url(codigo, usuario, tok, pagina, mf_mod)
     except Exception:
@@ -172,128 +142,91 @@ def restaurar_o_expirar_sesion(mf_mod, leer_tabla_fn, cols_usr: list, cerrar_ses
         limpiar_sesion_url()
 
 
-def _css_portal_vercel() -> None:
-    st.markdown(
-        """
-        <style>
-        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap');
+def render_aviso_verificacion_correo(leer_tabla_fn, guardar_tabla_fn, cols_usr: list, enviar_email_fn: Callable) -> None:
+    """
+    Muestra aviso discreto si la cuenta no tiene correo verificado, permite agregarlo
+    y verificarlo con codigo OTP de 6 digitos. Tambien muestra el Plan actual (Firma).
+    """
+    if not st.session_state.get("autenticado") or st.session_state.get("es_superadmin"):
+        return
 
-        html, body, .stApp, .stApp *:not(.material-icons):not([data-testid="stIconMaterial"]) {
-            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif !important;
-        }
-        [data-testid="stAppViewContainer"] {
-            background-color: #FFFFFF !important;
-            background-image: radial-gradient(#E5E7EB 1px, transparent 1px) !important;
-            background-size: 24px 24px !important;
-        }
-        header[data-testid="stHeader"] { background: transparent !important; }
-        .block-container {
-            max-width: 1120px !important;
-            padding-top: 1.4rem !important;
-            padding-bottom: 3rem !important;
-        }
-        .v-badge {
-            display: inline-block;
-            background: #F4F4F5;
-            border: 1px solid #E4E4E7;
-            color: #18181B;
-            font-size: 12px;
-            font-weight: 500;
-            padding: 4px 12px;
-            border-radius: 999px;
-            margin-bottom: 16px;
-        }
-        .v-hero-title {
-            font-size: 3.1rem !important;
-            line-height: 1.08 !important;
-            font-weight: 800 !important;
-            letter-spacing: -0.04em !important;
-            color: #09090B !important;
-            text-align: center;
-            margin: 0 auto 16px auto;
-            max-width: 820px;
-        }
-        .v-hero-sub {
-            font-size: 1.12rem !important;
-            line-height: 1.55 !important;
-            color: #52525B !important;
-            text-align: center;
-            margin: 0 auto 28px auto;
-            max-width: 640px;
-        }
-        .v-card {
-            background: #FFFFFF;
-            border: 1px solid #EAEAEA;
-            border-radius: 12px;
-            padding: 22px 24px;
-            height: 100%;
-            box-shadow: 0 1px 2px rgba(0,0,0,0.03);
-        }
-        .v-card-hi {
-            background: #FFFFFF;
-            border: 1.5px solid #09090B;
-            border-radius: 12px;
-            padding: 22px 24px;
-            height: 100%;
-            box-shadow: 0 10px 30px rgba(0,0,0,0.06);
-        }
-        .v-price {
-            font-size: 2.15rem;
-            font-weight: 800;
-            letter-spacing: -0.03em;
-            color: #09090B;
-            margin: 8px 0 2px 0;
-        }
-        .v-mono {
-            font-family: 'JetBrains Mono', monospace !important;
-            font-size: 12px;
-            color: #71717A;
-        }
-        /* Botones estilo Vercel: negro puro primario / blanco borde fino secundario */
-        .stButton > button, .stDownloadButton > button {
-            background: #FFFFFF !important;
-            color: #09090B !important;
-            border: 1px solid #E4E4E7 !important;
-            border-radius: 8px !important;
-            font-weight: 500 !important;
-            font-size: 0.9rem !important;
-            box-shadow: 0 1px 2px rgba(0,0,0,0.03) !important;
-        }
-        .stButton > button:hover {
-            background: #F4F4F5 !important;
-            border-color: #A1A1AA !important;
-        }
-        .stButton > button[kind="primary"], .stFormSubmitButton > button {
-            background: #09090B !important;
-            color: #FFFFFF !important;
-            border: 1px solid #09090B !important;
-            font-weight: 600 !important;
-        }
-        .stButton > button[kind="primary"]:hover, .stFormSubmitButton > button:hover {
-            background: #27272A !important;
-            border-color: #27272A !important;
-        }
-        .stTextInput input {
-            background: #FFFFFF !important;
-            border: 1px solid #E4E4E7 !important;
-            border-radius: 8px !important;
-            color: #09090B !important;
-        }
-        .stTextInput input:focus {
-            border-color: #09090B !important;
-            box-shadow: 0 0 0 3px rgba(9,9,11,0.08) !important;
-        }
-        [data-testid="stVerticalBlockBorderWrapper"] {
-            background: #FFFFFF !important;
-            border: 1px solid #EAEAEA !important;
-            border-radius: 12px !important;
-            padding: 20px 24px !important;
-            box-shadow: 0 4px 20px rgba(0,0,0,0.03) !important;
-        }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
+    usuario = str(st.session_state.get("usuario_actual", ""))
+    firma_ctx = st.session_state.get("firma_ctx") or {}
+    plan_actual = str(firma_ctx.get("plan") or "Firma")
+
+    try:
+        df_u = leer_tabla_fn("usuarios", cols_usr).astype(object)
+        for col in ("Email", "Email_Verificado"):
+            if col not in df_u.columns:
+                df_u[col] = ""
+        m = df_u["Usuario"].astype(str).str.lower() == usuario.lower()
+        if not m.any():
+            return
+        correo_actual = str(df_u.loc[m, "Email"].iloc[0] or "").strip()
+        verificado = str(df_u.loc[m, "Email_Verificado"].iloc[0] or "").strip() == "Si"
+    except Exception:
+        return
+
+    if verificado and correo_actual:
+        return
+
+    with st.container(border=True):
+        c1, c2 = st.columns([3.5, 1.2])
+        with c1:
+            st.markdown(
+                f"**Activa tu correo de verificación** · Plan actual: `{plan_actual}`  \n"
+                "<span style='color:#52525B;font-size:13px;'>Tu cuenta aún no tiene un correo verificado. Agrégalo para recibir alertas y usar recuperación OTP.</span>",
+                unsafe_allow_html=True,
+            )
+        with c2:
+            if st.button("Verificar correo", key="btn_open_verify_mail", use_container_width=True):
+                st.session_state["mostrar_verify_mail"] = not st.session_state.get("mostrar_verify_mail", False)
+
+        if st.session_state.get("mostrar_verify_mail"):
+            with st.form("form_verify_mail"):
+                email_in = st.text_input("Tu correo electrónico", value=correo_actual, placeholder="tu@correo.com")
+                if st.form_submit_button("Enviar código de verificación"):
+                    if "@" not in email_in:
+                        st.error("Ingresa un correo válido.")
+                    else:
+                        code = f"{random.randint(100000, 999999)}"
+                        st.session_state["verify_mail_otp"] = {
+                            "email": email_in.strip(),
+                            "hash": hashlib.sha256(code.encode("utf-8")).hexdigest(),
+                            "exp": time.time() + OTP_EXPIRACION_SEG,
+                        }
+                        html = f"""
+                        <div style="font-family:Inter,Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #EAEAEA;border-radius:12px;">
+                          <h2 style="color:#09090B;margin:0 0 8px;">▲ Insolvencia OS</h2>
+                          <p style="color:#52525B;">Tu código para verificar este correo es:</p>
+                          <div style="font-size:32px;font-weight:800;letter-spacing:6px;color:#09090B;background:#F4F4F5;padding:14px;border-radius:8px;text-align:center;">{code}</div>
+                          <p style="color:#71717A;font-size:12px;margin-top:12px;">Vence en 10 minutos.</p>
+                        </div>
+                        """
+                        ok, msg = enviar_email_fn(email_in.strip(), "Verifica tu correo | Insolvencia OS", html, f"Codigo: {code}")
+                        if ok:
+                            st.success(f"Código enviado a {email_in.strip()}.")
+                        else:
+                            st.error(f"Error enviando correo: {msg}")
+
+            pend = st.session_state.get("verify_mail_otp")
+            if pend:
+                with st.form("form_confirm_mail"):
+                    c_in = st.text_input("Ingresa el código OTP de 6 dígitos", max_chars=6)
+                    if st.form_submit_button("Confirmar y verificar correo"):
+                        if time.time() > pend["exp"]:
+                            st.error("El código venció. Solicita uno nuevo.")
+                            del st.session_state["verify_mail_otp"]
+                        elif hashlib.sha256(c_in.strip().encode("utf-8")).hexdigest() != pend["hash"]:
+                            st.error("Código incorrecto.")
+                        else:
+                            df_u.loc[m, "Email"] = pend["email"]
+                            df_u.loc[m, "Email_Verificado"] = "Si"
+                            guardar_tabla_fn(df_u, "usuarios")
+                            del st.session_state["verify_mail_otp"]
+                            st.session_state["mostrar_verify_mail"] = False
+                            st.success("¡Correo verificado y guardado en tu perfil!")
+                            st.rerun()
 
 
 def _render_navbar() -> None:
@@ -303,82 +236,72 @@ def _render_navbar() -> None:
             "<div style='padding-top:6px;font-weight:800;font-size:1.15rem;color:#09090B;letter-spacing:-0.03em;'>▲ Insolvencia OS</div>",
             unsafe_allow_html=True,
         )
+    vista = st.session_state.get("vista_publica", "inicio")
     with c1:
-        if st.button("Inicio", key="nav_pub_inicio", use_container_width=True):
+        if st.button("Inicio", type="secondary" if vista != "inicio" else "primary", key="nav_pub_inicio", use_container_width=True):
             st.session_state["vista_publica"] = "inicio"
             st.rerun()
     with c2:
-        if st.button("Planes", key="nav_pub_planes", use_container_width=True):
+        if st.button("Planes", type="secondary" if vista != "planes" else "primary", key="nav_pub_planes", use_container_width=True):
             st.session_state["vista_publica"] = "planes"
             st.rerun()
     with c3:
-        if st.button("Ingresar", type="primary", key="nav_pub_login", use_container_width=True):
+        if st.button("Ingresar", type="primary" if vista == "login" else "secondary", key="nav_pub_login", use_container_width=True):
             st.session_state["vista_publica"] = "login"
             st.rerun()
-    st.markdown("<div style='height:18px;border-bottom:1px solid #F4F4F5;margin-bottom:28px;'></div>", unsafe_allow_html=True)
+    st.markdown("<div style='height:14px;border-bottom:1px solid #EAEAEA;margin-bottom:28px;'></div>", unsafe_allow_html=True)
 
 
 def _render_landing() -> None:
     st.markdown(
         """
-        <div style="text-align:center;margin-top:16px;">
+        <div style="text-align:center;margin-top:12px;">
           <span class="v-badge">⚡ Vigilancia judicial CPNU en automático · Colombia</span>
           <div class="v-hero-title">Control total de tus procesos de insolvencia, antes de las 8:00 a. m.</div>
           <p class="v-hero-sub">
-            Centraliza expedientes nuevos y ya radicados, archivo Correspondencia (.xlsm), desprendibles de pago de Fuerzas Armadas y alertas automáticas de la Rama Judicial.
+            Centraliza expedientes nuevos y ya radicados, archivo Correspondencia (.xlsm), desprendibles de pago de Fuerzas Armadas, vencimientos, acreedores, finanzas y alertas automáticas de la Rama Judicial.
           </p>
         </div>
         """,
         unsafe_allow_html=True,
     )
-    _, b1, b2, _ = st.columns([2.2, 1.5, 1.4, 2.2])
+    _, b1, b2, _ = st.columns([2.1, 1.5, 1.4, 2.1])
     with b1:
         if st.button("Ver planes y precios", type="primary", key="hero_planes", use_container_width=True):
             st.session_state["vista_publica"] = "planes"
             st.rerun()
     with b2:
-        if st.button("Iniciar sesión →", key="hero_login", use_container_width=True):
+        if st.button("Iniciar sesión →", type="secondary", key="hero_login", use_container_width=True):
             st.session_state["vista_publica"] = "login"
             st.rerun()
 
     st.markdown("<div style='height:42px'></div>", unsafe_allow_html=True)
-    f1, f2, f3 = st.columns(3)
-    with f1:
-        st.markdown(
-            """<div class="v-card">
-            <div class="v-mono">01 / RAMA JUDICIAL</div>
-            <h4 style="margin:8px 0 6px;color:#09090B;">Consulta CPNU automática</h4>
-            <p style="margin:0;color:#52525B;font-size:14px;line-height:1.5;">
-              Revisa tus radicados de 23 dígitos en madrugada y tarde. Exporta el historial completo y descarga autos públicos en un clic.
-            </p></div>""",
-            unsafe_allow_html=True,
-        )
-    with f2:
-        st.markdown(
-            """<div class="v-card">
-            <div class="v-mono">02 / EXPEDIENTE 360</div>
-            <h4 style="margin:8px 0 6px;color:#09090B;">Correspondencia & Desprendibles</h4>
-            <p style="margin:0;color:#52525B;font-size:14px;line-height:1.5;">
-              Guarda tu Excel .xlsm intacto en Google Drive y controla los desprendibles mensuales de Fuerzas Armadas según fecha de nómina.
-            </p></div>""",
-            unsafe_allow_html=True,
-        )
-    with f3:
-        st.markdown(
-            """<div class="v-card">
-            <div class="v-mono">03 / SEGURIDAD</div>
-            <h4 style="margin:8px 0 6px;color:#09090B;">Multi-firma & acceso OTP</h4>
-            <p style="margin:0;color:#52525B;font-size:14px;line-height:1.5;">
-              Datos aislados por firma, sesión persistente con cierre por 10 min de inactividad y recuperación de contraseña por código OTP.
-            </p></div>""",
-            unsafe_allow_html=True,
-        )
+    modulos = [
+        ("01 / RAMA JUDICIAL", "Consulta CPNU automática", "Revisa radicados de 23 dígitos en madrugada y tarde, pagina todo el historial, exporta a Excel y descarga PDFs públicos."),
+        ("02 / EXPEDIENTES", "Viabilidad y Ya Radicado", "Separa casos nuevos (estudio y correos) de procesos ya radicados (control, etapa procesal y seguimiento directo)."),
+        ("03 / CORRESPONDENCIA", "Excel .xlsm sin dañar macros", "Sube, organiza y descarga tus archivos de estudio y cuentas directo desde Google Drive con control de versiones."),
+        ("04 / FUERZAS ARMADAS", "Desprendibles de pago", "Control mensual ligado al calendario de nómina (activos día 22–27 y pensionados CASUR/CREMIL) guardado en Drive."),
+        ("05 / OPERACIÓN", "Kanban, Agenda y Memoriales", "Tablero visual de fases, audiencias, alertas de vencimientos, inventario de acreedores y simulador financiero."),
+        ("06 / SEGURIDAD", "Multi-firma, OTP y sesión 10 min", "Datos aislados por firma, recuperación de contraseña por código OTP al correo y sesión persistente al recargar."),
+    ]
+    for i in range(0, len(modulos), 3):
+        cols = st.columns(3)
+        for col, (tag, tit, desc) in zip(cols, modulos[i : i + 3]):
+            with col:
+                st.markdown(
+                    f"""<div class="v-card" style="margin-bottom:16px;">
+                    <div class="v-mono">{tag}</div>
+                    <h4 style="margin:8px 0 6px;color:#09090B;">{tit}</h4>
+                    <p style="margin:0;color:#52525B;font-size:13.8px;line-height:1.5;">{desc}</p>
+                    </div>""",
+                    unsafe_allow_html=True,
+                )
 
 
 def _render_planes() -> None:
     st.markdown(
         """
-        <div style="text-align:center;margin-bottom:26px;">
+        <div style="text-align:center;margin-bottom:24px;">
           <span class="v-badge">Planes transparentes en COP · Sin cláusula de permanencia</span>
           <h2 style="font-size:2.3rem;font-weight:800;letter-spacing:-0.03em;color:#09090B;margin:0;">Elige el plan para tu firma</h2>
         </div>
@@ -413,46 +336,57 @@ def _render_planes() -> None:
                 """,
                 unsafe_allow_html=True,
             )
-            if st.button(f"Activar {nombre}", type="primary" if destacado else "secondary", key=f"buy_{nombre}", use_container_width=True):
+            if st.button(f"Elegir {nombre}", type="primary" if destacado else "secondary", key=f"buy_{nombre}", use_container_width=True):
                 st.session_state["plan_elegido"] = nombre
 
-    st.markdown("<div style='height:26px'></div>", unsafe_allow_html=True)
+    st.markdown("<div style='height:24px'></div>", unsafe_allow_html=True)
     with st.container(border=True):
-        st.markdown("**Calculadora rápida de ahorro**")
+        st.markdown("**Calculadora de plan y ahorro de tiempo**")
         c1, c2 = st.columns(2)
         with c1:
             n_proc = st.slider("¿Cuántos procesos manejas?", 10, 1500, 120, step=10, key="calc_proc")
         with c2:
             n_usr = st.slider("¿Cuántas personas en tu equipo?", 1, 25, 3, key="calc_usr")
-        horas_mes = round(n_proc * 3 * 22 / 60)
-        rec = "Básico" if (n_proc <= 100 and n_usr <= 3) else ("Profesional" if (n_proc <= 500 and n_usr <= 10) else "Firma")
-        st.info(f"Plan recomendado: **{rec}** · Ahorro estimado de tiempo manual en Rama Judicial: **{horas_mes} horas al mes**.")
+
+        # Calculo dinamico que si responde a procesos Y trabajadores
+        horas_rama = round(n_proc * 3 * 22 / 60)
+        horas_equipo = n_usr * 6
+        horas_totales = horas_rama + horas_equipo
+
+        if n_proc <= 100 and n_usr <= 3:
+            rec, p_base = "Básico", 149000
+        elif n_proc <= 500 and n_usr <= 10:
+            rec, p_base = "Profesional", 349000
+        else:
+            rec, p_base = "Firma", 749000
+
+        costo_x_proc = round(p_base / max(1, n_proc))
+        ahorro_anual = p_base * 2
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Plan sugerido", rec)
+        m2.metric("Ahorro mensual", f"{horas_totales} h")
+        m3.metric("Costo / proceso", f"${costo_x_proc:,.0f}")
+        m4.metric("Ahorro anual (17%)", f"${ahorro_anual:,.0f}")
 
     if st.session_state.get("plan_elegido"):
+        plan_sel = st.session_state["plan_elegido"]
         with st.container(border=True):
-            st.markdown(f"#### Solicitar activación — Plan {st.session_state['plan_elegido']}")
-            with st.form("form_lead_compra"):
-                lc1, lc2 = st.columns(2)
-                with lc1:
-                    lnom = st.text_input("Tu nombre completo")
-                    lmail = st.text_input("Correo electrónico")
-                with lc2:
-                    lfirma = st.text_input("Nombre de tu firma")
-                    ltel = st.text_input("WhatsApp")
-                if st.form_submit_button("Enviar solicitud de activación"):
-                    if lnom and lmail:
-                        st.success("Solicitud recibida. Te contactaremos para activar tu firma y entregar tu código de acceso.")
-                    else:
-                        st.error("Ingresa al menos tu nombre y correo.")
+            st.markdown(f"#### Activación inmediata — Plan **{plan_sel}**")
+            st.caption("Haz clic abajo para abrir la activación directa y recibir tu código de firma.")
+            st.link_button(
+                f"Continuar activación de Plan {plan_sel} por WhatsApp",
+                f"https://wa.me/573000000000?text=Hola,%20quiero%20activar%20el%20plan%20{plan_sel}%20de%20Insolvencia%20OS",
+                use_container_width=True,
+            )
 
 
 def _render_recuperacion_otp(mf_mod, leer_tabla_fn, guardar_tabla_fn, cols_usr: list, enviar_email_fn: Callable) -> None:
     st.markdown("<p style='font-size:13.5px;color:#52525B;margin-bottom:10px;'>Ingresa los datos de tu cuenta. Te enviaremos un código OTP de 6 dígitos al correo para cambiar tu contraseña.</p>", unsafe_allow_html=True)
-
     with st.form("otp_solicitar"):
         cod = st.text_input("Código de firma", key="otp_cod")
         usr = st.text_input("Usuario", key="otp_usr")
-        mail = st.text_input("Correo electrónico donde recibirás el código", key="otp_mail")
+        mail = st.text_input("Correo electrónico", key="otp_mail")
         if st.form_submit_button("Enviar código OTP al correo"):
             if not (cod and usr and mail):
                 st.error("Completa código de firma, usuario y correo.")
@@ -469,25 +403,22 @@ def _render_recuperacion_otp(mf_mod, leer_tabla_fn, guardar_tabla_fn, cols_usr: 
                         st.error("Usuario no encontrado en esa firma.")
                     else:
                         codigo_otp = f"{random.randint(100000, 999999)}"
-                        otp_hash = hashlib.sha256(codigo_otp.encode("utf-8")).hexdigest()
                         st.session_state["otp_pendiente"] = {
                             "codigo": cod.strip().lower(),
                             "usuario": usr.strip(),
                             "email": mail.strip(),
-                            "hash": otp_hash,
+                            "hash": hashlib.sha256(codigo_otp.encode("utf-8")).hexdigest(),
                             "exp": time.time() + OTP_EXPIRACION_SEG,
                         }
                         html = f"""
                         <div style="font-family:Inter,Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #EAEAEA;border-radius:12px;">
                           <h2 style="color:#09090B;margin:0 0 8px;">▲ Insolvencia OS</h2>
-                          <p style="color:#52525B;font-size:14px;">Tu código de verificación para restablecer la contraseña es:</p>
-                          <div style="font-size:32px;font-weight:800;letter-spacing:6px;color:#09090B;background:#F4F4F5;padding:14px;border-radius:8px;text-align:center;margin:16px 0;">
-                            {codigo_otp}
-                          </div>
-                          <p style="color:#71717A;font-size:12px;">Este código vence en 10 minutos. Si no lo solicitaste, ignora este correo.</p>
+                          <p style="color:#52525B;font-size:14px;">Tu código OTP para restablecer la contraseña es:</p>
+                          <div style="font-size:32px;font-weight:800;letter-spacing:6px;color:#09090B;background:#F4F4F5;padding:14px;border-radius:8px;text-align:center;margin:16px 0;">{codigo_otp}</div>
+                          <p style="color:#71717A;font-size:12px;">Este código vence en 10 minutos.</p>
                         </div>
                         """
-                        ok, msg = enviar_email_fn(mail.strip(), "Código OTP - Recuperación de contraseña | Insolvencia OS", html, f"Tu codigo OTP es: {codigo_otp}")
+                        ok, msg = enviar_email_fn(mail.strip(), "Código OTP - Recuperación | Insolvencia OS", html, f"Codigo OTP: {codigo_otp}")
                         if ok:
                             st.success(f"Código OTP enviado a {mail.strip()}. Revisa tu bandeja o spam.")
                         else:
@@ -495,7 +426,7 @@ def _render_recuperacion_otp(mf_mod, leer_tabla_fn, guardar_tabla_fn, cols_usr: 
 
     pend = st.session_state.get("otp_pendiente")
     if pend:
-        st.markdown("<div style='height:12px'></div>", unsafe_allow_html=True)
+        st.markdown("<div style='height:10px'></div>", unsafe_allow_html=True)
         with st.form("otp_verificar"):
             code_in = st.text_input("Código OTP (6 dígitos)", max_chars=6)
             p1 = st.text_input("Nueva contraseña", type="password")
@@ -534,7 +465,7 @@ def render_portal_publico(
     cols_usr: list,
     enviar_email_fn: Callable,
 ) -> None:
-    _css_portal_vercel()
+    aplicar_tema_walaw()
     if "vista_publica" not in st.session_state:
         st.session_state["vista_publica"] = "inicio"
 

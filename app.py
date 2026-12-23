@@ -31,6 +31,7 @@ from portal_entrada import (
     render_portal_publico,
     restaurar_o_expirar_sesion,
     limpiar_sesion_url,
+    render_aviso_verificacion_correo,
 )
 
 
@@ -1370,6 +1371,8 @@ if st.session_state.get("aviso_licencia"):
 # ==========================================
 
 # --- 1. CENTRO DE MANDO ---
+render_aviso_verificacion_correo(leer_tabla, guardar_tabla, COLS_USR, enviar_email)
+
 if st.session_state.pagina_actual == 'Dashboard':
     ahora = ahora_colombia()
     hoy_d = ahora.date()
