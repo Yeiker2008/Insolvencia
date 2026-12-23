@@ -27,6 +27,11 @@ from nuevos_modulos import (
     render_resultado_cpnu_cards,
 )
 from rama_judicial import revisar_radicado_completo, limpiar_radicado
+from portal_entrada import (
+    render_portal_publico,
+    restaurar_o_expirar_sesion,
+    limpiar_sesion_url,
+)
 
 
 def ahora_colombia():
@@ -343,6 +348,7 @@ def cerrar_sesion():
     for k in list(st.session_state.keys()):
         if k.startswith(("sel_", "sim_", "dlbuf_", "kb_", "tgl_bov_", "busq", "cal_", "tar_", "_carpetas_ok", "aviso_", "sa_")):
             st.session_state.pop(k, None)
+    limpiar_sesion_url()
     st.session_state.update(autenticado=False, es_superadmin=False, debe_cambiar_clave=False, firma_ctx={},
                             usuario_actual="", rol_actual="", alias_actual="", avatar_path="", session_token="",
                             pagina_actual="Dashboard", cliente_foco="")
@@ -884,28 +890,18 @@ def mostrar_bloqueo(lic):
             st.button("🚪 Cerrar sesión", key="bloqueo_salir", on_click=cerrar_sesion)
 
 
+# Restaurar sesion persistente tras F5 o cerrar por 10 min de inactividad
+restaurar_o_expirar_sesion(mf, leer_tabla, COLS_USR, cerrar_sesion)
+
 if not st.session_state.autenticado:
-    st.markdown("""<style>
-[data-testid="stAppViewContainer"]{background:radial-gradient(800px 520px at 12% 8%, rgba(201,162,75,.30), transparent 60%), radial-gradient(760px 520px at 92% 92%, rgba(47,109,181,.5), transparent 60%), linear-gradient(135deg,#0A1628,#13294B) !important;}
-.login-hero h1{color:#FFFFFF !important;} .login-hero p{color:#B8C4DA !important;} [data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p{color:#9FB0CC !important;}
-</style><div style="height:4vh"></div>""", unsafe_allow_html=True)
-    col1, col2, col3 = st.columns([1, 1.5, 1])
-    with col2:
-        if st.session_state.kicked:
-            st.error(f"🚨 ALERTA: {st.session_state.kicked_reason}")
-            st.session_state.kicked = False
-        st.markdown("""<div class="login-hero"><div class="seal">⚖️</div><h1>Insolvencia OS</h1><p>Plataforma jurídica de gestión de expedientes · Acceso restringido</p></div>""", unsafe_allow_html=True)
-        with st.form("login_form"):
-            codigo_in = st.text_input("🏢 Código de firma", placeholder="El que te entregó soporte")
-            user_in = st.text_input("👤 Usuario", placeholder="Tu usuario")
-            pass_in = st.text_input("🔑 Contraseña", type="password")
-            if st.form_submit_button("ENTRAR"):
-                resultado = procesar_login(codigo_in, user_in, pass_in)
-                if resultado == "ok":
-                    st.rerun()
-                else:
-                    st.error(resultado)
-        st.caption("🔒 Sesión única por usuario. Toda actividad queda registrada.")
+    render_portal_publico(
+        procesar_login_fn=procesar_login,
+        mf_mod=mf,
+        leer_tabla_fn=leer_tabla,
+        guardar_tabla_fn=guardar_tabla,
+        cols_usr=COLS_USR,
+        enviar_email_fn=enviar_email,
+    )
     st.stop()
 
 if st.session_state.es_superadmin:
