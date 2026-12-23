@@ -18,6 +18,14 @@ from google.auth.transport.requests import Request
 from html import escape
 from notificaciones import enviar_email, enviar_telegram, enviar_alertas_vencimientos, notificar_nuevo_vencimiento
 import multifirma as mf
+from nuevos_modulos import (
+    render_selector_tipo_ingreso,
+    render_campos_ya_radicado,
+    render_modulo_correspondencia,
+    render_modulo_desprendibles,
+    inyectar_estilos_walaw,
+)
+from rama_judicial import revisar_radicado_completo, limpiar_radicado
 
 
 def ahora_colombia():
@@ -1457,6 +1465,7 @@ elif st.session_state.pagina_actual == 'Nuevo':
     
     with tab_nuevo:
         st.markdown("<div class='module-card module-card-gold'>", unsafe_allow_html=True)
+        tipo_ingreso_exp = render_selector_tipo_ingreso()
         with st.form("nuevo_exp"):
             c1, c2, c3 = st.columns(3)
             with c1: cc = st.text_input("Cédula de Ciudadanía")
@@ -1473,6 +1482,8 @@ elif st.session_state.pagina_actual == 'Nuevo':
             with cf1: honorarios_totales = st.text_input("Valor Total de Honorarios del Caso ($)", value="0")
             with cf2: abono_inicial = st.text_input("Abono Inicial Recibido ($)", value="0")
             
+            datos_yr = render_campos_ya_radicado() if tipo_ingreso_exp == "ya_radicado" else None
+
             if st.form_submit_button("CREAR BÓVEDA Y REGISTRAR EN NUBE"):
                 if not cc or not nom: st.error("Cédula y Nombre son obligatorios.")
                 elif str(cc) in df_cli["Cedula"].astype(str).values: st.error("Sujeto ya existe en la base de datos.")
@@ -1483,6 +1494,18 @@ elif st.session_state.pagina_actual == 'Nuevo':
                     nuevo_f = pd.concat([df_fin, pd.DataFrame([{"Cedula": str(cc), "Honorarios": str(honorarios_totales), "Abonado": str(abono_inicial)}])], ignore_index=True)
                     guardar_tabla(nuevo_f, "finanzas")
                     
+                    if tipo_ingreso_exp == "ya_radicado" and datos_yr and datos_yr.get("radicado"):
+                        nueva_act = pd.DataFrame([{
+                            "ID_Act": str(uuid.uuid4())[:8],
+                            "Cedula": str(cc),
+                            "Fecha": datos_yr.get("fecha_radicacion", hoy.strftime("%Y-%m-%d")),
+                            "Tipo": datos_yr.get("etapa", "Admitido"),
+                            "Juzgado": datos_yr.get("juzgado", ""),
+                            "Radicado": limpiar_radicado(datos_yr.get("radicado", "")) or datos_yr.get("radicado", ""),
+                            "Anotacion": datos_yr.get("ultima_anotacion", "Expediente ingresado ya radicado para control CPNU."),
+                        }])
+                        guardar_tabla(pd.concat([df_act, nueva_act], ignore_index=True), "actuaciones")
+
                     estructurar_carpetas(str(cc), nom)
                     st.success("Expediente creado, financiero configurado y sincronizado en Google Sheets.")
                     st.rerun()
@@ -2007,6 +2030,36 @@ elif st.session_state.pagina_actual == 'Rastreador':
         v4.link_button("📋 Procuraduría (antecedentes)", "https://www.procuraduria.gov.co/Pages/Generacion-de-Antecedentes.aspx", use_container_width=True)
     st.markdown("<div class='aviso'><b>Cómo trabajar:</b> consulta cada portal con la cédula del deudor, descarga o captura el resultado y súbelo a la Bóveda del expediente (carpeta Juzgado o Financiero). Registra la fecha y el resultado en <i>Seguimiento procesal</i>.</div>", unsafe_allow_html=True)
 
+    with st.container(border=True):
+        st.markdown("<p class='card-title'>Consulta automatica Rama Judicial (CPNU)</p>", unsafe_allow_html=True)
+        rad_input = st.text_input(
+            "Numero de radicado (23 digitos)",
+            placeholder="Ej: 11001400300120260012300",
+            key="cpnu_rad_buscar",
+        )
+        if st.button("Consultar ahora en CPNU", type="primary", key="btn_cpnu_live"):
+            with st.spinner("Consultando la API oficial de la Rama Judicial..."):
+                res_cpnu = revisar_radicado_completo(rad_input)
+            if res_cpnu["estado"] == "ok":
+                st.success(f"Proceso encontrado (ID CPNU: {res_cpnu.get('id_proceso')}) · {res_cpnu.get('despacho', '')}")
+                acts = res_cpnu.get("actuaciones") or []
+                if acts:
+                    filas_cpnu = [
+                        {
+                            "Fecha": str(a.get("fechaActuacion", ""))[:10],
+                            "Actuacion": a.get("actuacion", ""),
+                            "Anotacion": a.get("anotacion", ""),
+                        }
+                        for a in acts[:15]
+                    ]
+                    st.dataframe(pd.DataFrame(filas_cpnu), use_container_width=True, hide_index=True)
+                else:
+                    st.info("El proceso no registra actuaciones publicas todavia.")
+            elif res_cpnu["estado"] == "no_consultado":
+                st.warning(f"No consultado: la Rama Judicial no respondio ({res_cpnu.get('error', '')}). Intenta en unos minutos.")
+            else:
+                st.error(res_cpnu.get("error", "No se encontraron resultados."))
+
 # --- NUEVO: TABLERO KANBAN ---
 elif st.session_state.pagina_actual == 'Kanban':
     st.markdown("<h1>Tablero de casos</h1><p class='page-sub'>Cada columna es una fase del trámite. Usa ◀ ▶ para mover un expediente; el cambio queda en el registro de auditoría.</p>", unsafe_allow_html=True)
@@ -2093,7 +2146,7 @@ elif st.session_state.pagina_actual == 'Ficha':
         ven_f = df_ven[(df_ven["Cedula"].astype(str) == cc_f) & (df_ven["Estado"].astype(str) == "Activo")] if not df_ven.empty else df_ven
         deuda_reg = sum(limpiar_num(v) for v in acr_f["Cuantia"]) if not acr_f.empty else 0
 
-        nombres_tabs = ["Resumen", "Acreedores", "Actuaciones", "Agenda"] + (["Finanzas"] if es_jefa() else [])
+        nombres_tabs = ["Resumen", "Acreedores", "Actuaciones", "Agenda"] + (["Finanzas"] if es_jefa() else []) + ["Correspondencia (.xlsm)", "Desprendibles"]
         tabs_f = st.tabs(nombres_tabs)
         with tabs_f[0]:
             m1, m2, m3, m4 = st.columns(4)
@@ -2140,6 +2193,11 @@ elif st.session_state.pagina_actual == 'Ficha':
                     st.progress(min(abo / hon, 1.0) if hon > 0 else 0.0, text=f"{(abo / hon * 100) if hon > 0 else 0:.0f}% recaudado")
 
 # --- NUEVO: SIMULADOR DE PROPUESTA DE PAGO ---
+        with tabs_f[-2]:
+            render_modulo_correspondencia(cc_f, nom_f)
+        with tabs_f[-1]:
+            render_modulo_desprendibles(cc_f, nom_f, str(dato.get("Fuerza", "Ejercito Nacional")))
+
 elif st.session_state.pagina_actual == 'Simulador':
     st.markdown("<h1>Simulador de propuesta de pago</h1><p class='page-sub'>Estima cuánto podría pagar el deudor, en cuánto tiempo y cómo se repartiría entre sus acreedores por clase.</p>", unsafe_allow_html=True)
     lista_sim = (df_activos["Cedula"].astype(str) + " - " + df_activos["Nombre"]).tolist() if not df_activos.empty else []
