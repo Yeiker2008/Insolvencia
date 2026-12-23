@@ -1,12 +1,8 @@
 """
-estilos_walaw.py
-Sistema de diseno unificado Vercel / Linear (monocromatico de lujo) para TODA la app:
-- Fondo blanco con dot-grid sutil
-- Barra superior interna limpia (sin bloque azul-y-dorado viejo)
-- Banner de bienvenida negro carbon #09090B limpio (sin manchas amarillas)
-- KPI cards minimalistas con tipografia Inter + JetBrains Mono
-- Cajas de texto estilo Google / YouTube / Facebook
-- Campo OTP visual de 6 digitos con espaciado tipo cuadritos
+estilos_walaw.py (v10)
+- Corrige el cajon de busqueda en la barra superior (visible, fondo #F4F4F5, texto negro)
+- Reglas @media para celular (responsive real: titulos mas chicos, menos padding, navbar compacta)
+- Estetica Vercel / Linear monocromatica limpia en toda la app
 """
 
 from __future__ import annotations
@@ -35,22 +31,18 @@ def aplicar_tema_walaw() -> None:
         html body header[data-testid="stHeader"] { background: transparent !important; }
 
         html body .block-container {
-            padding-top: 1.2rem !important;
+            padding-top: 1.1rem !important;
             padding-bottom: 3rem !important;
             max-width: 1160px !important;
         }
 
-        /* ---- REEMPLAZA ESTILOS VIEJOS DEL PANEL INTERNO (topbar, hero, KPIs) ---- */
+        /* ---- BARRA SUPERIOR INTERNA + BUSCADOR VISIBLE ---- */
         html body .stApp .topbar,
         html body .stApp [class*="topbar"] {
             background: #FFFFFF !important;
             border: 1px solid #EAEAEA !important;
             border-radius: 14px !important;
             box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04) !important;
-            color: #09090B !important;
-        }
-        html body .stApp .topbar *,
-        html body .stApp [class*="topbar"] * {
             color: #09090B !important;
         }
         html body .stApp .topbar .logo,
@@ -60,8 +52,45 @@ def aplicar_tema_walaw() -> None:
             color: #FFFFFF !important;
             border-radius: 10px !important;
         }
+        /* Arregla el cajon de busqueda invisible dentro de la barra superior */
+        html body .stApp .stTextInput > div,
+        html body .stApp .stTextInput > div > div {
+            background: #FFFFFF !important;
+            border: none !important;
+            box-shadow: none !important;
+        }
+        html body .stApp .stTextInput input {
+            background-color: #F4F4F5 !important;
+            border: 1px solid #D4D4D8 !important;
+            border-radius: 10px !important;
+            color: #09090B !important;
+            caret-color: #09090B !important;
+            font-size: 0.94rem !important;
+            padding: 0.56rem 0.9rem !important;
+            box-shadow: none !important;
+            min-height: 40px !important;
+        }
+        html body .stApp .stTextInput input::placeholder {
+            color: #71717A !important;
+            opacity: 1 !important;
+        }
+        html body .stApp .stTextInput input:focus {
+            background-color: #FFFFFF !important;
+            border-color: #09090B !important;
+            box-shadow: 0 0 0 3px rgba(9, 9, 11, 0.08) !important;
+        }
 
-        /* Banner de bienvenida ('Buenas tardes, Yeiker') */
+        html body .stApp .stTextArea textarea,
+        html body .stApp .stNumberInput input,
+        html body .stApp .stSelectbox div[data-baseweb="select"] > div {
+            background-color: #FFFFFF !important;
+            border: 1px solid #D4D4D8 !important;
+            border-radius: 10px !important;
+            color: #09090B !important;
+            font-size: 0.94rem !important;
+        }
+
+        /* Banner de bienvenida */
         html body .stApp .hero,
         html body .stApp .dash-hero,
         html body .stApp [class*="hero-card"],
@@ -78,7 +107,7 @@ def aplicar_tema_walaw() -> None:
             color: #FFFFFF !important;
         }
 
-        /* KPI cards minimalistas (quita circulos pastel viejos) */
+        /* KPI cards minimalistas */
         html body .stApp .kpi,
         html body .stApp .kpi-card,
         html body .stApp [class*="stat-card"] {
@@ -95,13 +124,12 @@ def aplicar_tema_walaw() -> None:
             display: none !important;
             content: none !important;
         }
-        html body .stApp .kpi .bar,
-        html body .stApp .kpi [class*="prog"] > div {
-            background: #09090B !important;
-        }
 
-        /* Limpia barras viejas */
-        [data-testid="stForm"] { border-top: 1px solid #EAEAEA !important; border-radius: 12px !important; box-shadow: none !important; }
+        [data-testid="stForm"] {
+            border-top: 1px solid #EAEAEA !important;
+            border-radius: 12px !important;
+            box-shadow: none !important;
+        }
         .module-card, .module-card-gold, .module-card-blue {
             border-top: none !important;
             box-shadow: none !important;
@@ -111,7 +139,6 @@ def aplicar_tema_walaw() -> None:
             margin: 0 !important;
         }
 
-        /* Titulos */
         html body .stApp h1 {
             color: #09090B !important;
             font-weight: 800 !important;
@@ -124,7 +151,6 @@ def aplicar_tema_walaw() -> None:
             letter-spacing: -0.02em !important;
         }
 
-        /* Tarjetas hairline */
         html body .stApp [data-testid="stVerticalBlockBorderWrapper"] {
             background: #FFFFFF !important;
             border: 1px solid #EAEAEA !important;
@@ -133,35 +159,7 @@ def aplicar_tema_walaw() -> None:
             padding: 18px 22px !important;
         }
 
-        /* Inputs estilo Google / YouTube / Facebook */
-        html body .stApp .stTextInput input,
-        html body .stApp .stTextArea textarea,
-        html body .stApp .stNumberInput input,
-        html body .stApp .stSelectbox div[data-baseweb="select"] > div {
-            background-color: #FFFFFF !important;
-            border: 1px solid #D4D4D8 !important;
-            border-radius: 10px !important;
-            color: #09090B !important;
-            font-size: 0.94rem !important;
-            padding: 0.56rem 0.9rem !important;
-            box-shadow: none !important;
-            transition: border-color 0.15s ease, box-shadow 0.15s ease !important;
-        }
-        html body .stApp .stTextInput input::placeholder,
-        html body .stApp .stTextArea textarea::placeholder {
-            color: #A1A1AA !important;
-        }
-        html body .stApp .stTextInput input:hover,
-        html body .stApp .stTextArea textarea:hover {
-            border-color: #71717A !important;
-        }
-        html body .stApp .stTextInput input:focus,
-        html body .stApp .stTextArea textarea:focus {
-            border-color: #09090B !important;
-            box-shadow: 0 0 0 3px rgba(9, 9, 11, 0.08) !important;
-        }
-
-        /* Botones secundarios: blanco limpio */
+        /* Botones */
         html body .stApp .stButton > button,
         html body .stApp .stDownloadButton > button,
         html body .stApp .stLinkButton > a {
@@ -170,8 +168,8 @@ def aplicar_tema_walaw() -> None:
             border: 1px solid #E4E4E7 !important;
             border-radius: 9px !important;
             font-weight: 500 !important;
-            font-size: 0.88rem !important;
-            padding: 0.5rem 0.95rem !important;
+            font-size: 0.87rem !important;
+            padding: 0.46rem 0.9rem !important;
             box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03) !important;
             transition: all 0.15s ease !important;
         }
@@ -186,8 +184,6 @@ def aplicar_tema_walaw() -> None:
             background: #F4F4F5 !important;
             border-color: #A1A1AA !important;
         }
-
-        /* Botones primarios: negro puro */
         html body .stApp .stButton > button[kind="primary"],
         html body .stApp .stDownloadButton > button[kind="primary"],
         html body .stApp .stFormSubmitButton > button {
@@ -201,13 +197,6 @@ def aplicar_tema_walaw() -> None:
         html body .stApp .stFormSubmitButton > button * {
             color: #FFFFFF !important;
         }
-        html body .stApp .stButton > button[kind="primary"]:hover,
-        html body .stApp .stDownloadButton > button[kind="primary"]:hover,
-        html body .stApp .stFormSubmitButton > button:hover {
-            background: #27272A !important;
-            border-color: #27272A !important;
-        }
-
         html body .stApp .stButton > button:disabled {
             background: #FAFAFA !important;
             color: #A1A1AA !important;
@@ -219,6 +208,8 @@ def aplicar_tema_walaw() -> None:
         html body .stApp .stTabs [data-baseweb="tab-list"] {
             gap: 8px !important;
             border-bottom: 1px solid #EAEAEA !important;
+            overflow-x: auto !important;
+            flex-wrap: nowrap !important;
         }
         html body .stApp .stTabs [aria-selected="true"] {
             color: #09090B !important;
@@ -238,13 +229,9 @@ def aplicar_tema_walaw() -> None:
             border-radius: 999px;
             margin-bottom: 14px;
         }
-        .v-hero-wrap {
-            width: 100%;
-            text-align: center;
-            padding: 12px 0 6px 0;
-        }
+        .v-hero-wrap { width: 100%; text-align: center; padding: 10px 0 4px 0; }
         .v-hero-title {
-            font-size: 3.1rem !important;
+            font-size: 3rem !important;
             line-height: 1.08 !important;
             font-weight: 800 !important;
             letter-spacing: -0.04em !important;
@@ -254,7 +241,7 @@ def aplicar_tema_walaw() -> None:
             max-width: 820px !important;
         }
         .v-hero-sub {
-            font-size: 1.08rem !important;
+            font-size: 1.06rem !important;
             line-height: 1.6 !important;
             color: #52525B !important;
             text-align: center !important;
@@ -262,25 +249,25 @@ def aplicar_tema_walaw() -> None:
             max-width: 660px !important;
         }
         .v-section-title {
-            font-size: 2rem !important;
+            font-size: 1.9rem !important;
             font-weight: 800 !important;
             letter-spacing: -0.03em !important;
             color: #09090B !important;
             text-align: center !important;
-            margin: 48px auto 8px auto !important;
+            margin: 44px auto 8px auto !important;
         }
         .v-section-sub {
-            font-size: 0.98rem !important;
+            font-size: 0.96rem !important;
             color: #71717A !important;
             text-align: center !important;
-            margin: 0 auto 28px auto !important;
+            margin: 0 auto 24px auto !important;
             max-width: 620px !important;
         }
         .v-card {
             background: #FFFFFF;
             border: 1px solid #EAEAEA;
             border-radius: 14px;
-            padding: 22px 24px;
+            padding: 20px 22px;
             height: 100%;
             box-shadow: 0 1px 2px rgba(0,0,0,0.025);
         }
@@ -288,7 +275,7 @@ def aplicar_tema_walaw() -> None:
             background: #FFFFFF;
             border: 1.5px solid #09090B;
             border-radius: 14px;
-            padding: 22px 24px;
+            padding: 20px 22px;
             height: 100%;
             box-shadow: 0 12px 32px rgba(0,0,0,0.07);
         }
@@ -296,39 +283,23 @@ def aplicar_tema_walaw() -> None:
             background: #FFFFFF;
             border: 1px solid #EAEAEA;
             border-radius: 12px;
-            padding: 18px 16px;
+            padding: 16px 12px;
             text-align: center;
+            margin-bottom: 10px;
         }
-        .v-stat-num {
-            font-size: 1.8rem;
-            font-weight: 800;
-            letter-spacing: -0.03em;
-            color: #09090B;
-        }
-        .v-stat-lbl {
-            font-size: 12px;
-            color: #71717A;
-            margin-top: 2px;
-        }
-        .v-price {
-            font-size: 2.15rem;
-            font-weight: 800;
-            letter-spacing: -0.03em;
-            color: #09090B;
-            margin: 8px 0 2px 0;
-        }
-        .v-mono {
-            font-family: 'JetBrains Mono', monospace !important;
-            font-size: 11.5px;
-            color: #71717A;
-            letter-spacing: 0.04em;
-        }
+        .v-stat-num { font-size: 1.65rem; font-weight: 800; letter-spacing: -0.03em; color: #09090B; }
+        .v-stat-lbl { font-size: 12px; color: #71717A; margin-top: 2px; }
+        .v-price { font-size: 2.1rem; font-weight: 800; letter-spacing: -0.03em; color: #09090B; margin: 8px 0 2px 0; }
+        .v-mono { font-family: 'JetBrains Mono', monospace !important; font-size: 11px; color: #71717A; letter-spacing: 0.04em; }
+        .v-table { width: 100%; border-collapse: collapse; background: #FFF; border: 1px solid #EAEAEA; border-radius: 12px; overflow: hidden; font-size: 13.5px; }
+        .v-table th { background: #F4F4F5; color: #09090B; font-weight: 700; padding: 11px 12px; text-align: left; border-bottom: 1px solid #EAEAEA; }
+        .v-table td { padding: 10px 12px; border-bottom: 1px solid #F4F4F5; color: #3F3F46; }
         .v-footer {
-            margin-top: 56px;
-            padding: 28px 0 10px 0;
+            margin-top: 48px;
+            padding: 24px 0 8px 0;
             border-top: 1px solid #EAEAEA;
             color: #71717A;
-            font-size: 13px;
+            font-size: 12.5px;
             text-align: center;
         }
         .walaw-card {
@@ -342,11 +313,11 @@ def aplicar_tema_walaw() -> None:
             background: #09090B !important;
             color: #FFFFFF !important;
             border-radius: 14px !important;
-            padding: 20px 24px !important;
-            margin-bottom: 16px !important;
+            padding: 18px 22px !important;
+            margin-bottom: 14px !important;
         }
-        .walaw-hero h2 { color: #FFFFFF !important; margin: 0 0 4px 0; font-size: 1.25rem; }
-        .walaw-hero p { color: #A1A1AA !important; margin: 0; font-size: 0.9rem; }
+        .walaw-hero h2 { color: #FFFFFF !important; margin: 0 0 4px 0; font-size: 1.2rem; }
+        .walaw-hero p { color: #A1A1AA !important; margin: 0; font-size: 0.88rem; }
         .walaw-fecha {
             display: inline-block;
             background: #F4F4F5;
@@ -369,10 +340,31 @@ def aplicar_tema_walaw() -> None:
             border-radius: 999px;
             margin-left: 6px;
         }
-        .walaw-nodoc {
-            color: #A1A1AA;
-            font-size: 11.5px;
-            margin-top: 6px;
+        .walaw-nodoc { color: #A1A1AA; font-size: 11.5px; margin-top: 6px; }
+
+        /* ---- RESPONSIVE MOVIL (celulares < 768px) ---- */
+        @media (max-width: 768px) {
+            html body .block-container {
+                padding-left: 0.75rem !important;
+                padding-right: 0.75rem !important;
+                padding-top: 0.6rem !important;
+            }
+            .v-hero-title { font-size: 1.85rem !important; line-height: 1.15 !important; }
+            .v-hero-sub { font-size: 0.94rem !important; }
+            .v-section-title { font-size: 1.45rem !important; margin-top: 32px !important; }
+            .v-card, .v-card-hi { padding: 14px 16px !important; margin-bottom: 10px !important; }
+            .v-table { font-size: 12px !important; display: block !important; overflow-x: auto !important; }
+            /* Compacta botones en fila en movil */
+            html body .stApp [data-testid="stHorizontalBlock"] {
+                gap: 0.35rem !important;
+            }
+            html body .stApp .stButton > button,
+            html body .stApp .stDownloadButton > button,
+            html body .stApp .stLinkButton > a {
+                font-size: 0.8rem !important;
+                padding: 0.38rem 0.55rem !important;
+            }
+            html body .stApp h1 { font-size: 1.45rem !important; }
         }
         </style>
         """,

@@ -2,10 +2,13 @@ name: Vigilancia Rama Judicial y Alertas Diarias
 
 on:
   schedule:
-    # 4:00 a. m. Colombia (UTC-5) = 09:00 UTC
-    - cron: "0 9 * * *"
-    # 3:00 p. m. Colombia (UTC-5) = 20:00 UTC
-    - cron: "0 20 * * *"
+    # Horarios habiles Colombia (UTC-5), lunes a viernes:
+    # 8:30 a. m. COT = 13:30 UTC (atrapa sincronizacion de la noche/cierre anterior)
+    - cron: "30 13 * * 1-5"
+    # 12:30 p. m. COT = 17:30 UTC (mitad de jornada)
+    - cron: "30 17 * * 1-5"
+    # 5:30 p. m. COT = 22:30 UTC (cierre de despachos judiciales)
+    - cron: "30 22 * * 1-5"
   workflow_dispatch:
 
 permissions:

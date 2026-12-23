@@ -362,7 +362,7 @@ def _render_footer() -> None:
         f"""
         <div class="v-footer">
           <strong>▲ Insolvencia OS</strong> · Plataforma jurídica para gestión de insolvencia y vigilancia judicial en Colombia.<br>
-          Estado del motor CPNU: <strong style="color:#065F46;">● Operativo</strong> (barridos 4:00 a. m. y 3:00 p. m.) · Soporte WhatsApp: <strong>{WHATSAPP_DISPLAY}</strong><br>
+          Estado del motor CPNU: <strong style="color:#065F46;">● Operativo</strong> (barridos 8:30 a. m., 12:30 p. m. y 5:30 p. m. L-V) · Soporte WhatsApp: <strong>{WHATSAPP_DISPLAY}</strong><br>
           <span style="font-size:11.5px;color:#A1A1AA;">Los datos judiciales provienen de la consulta pública oficial CPNU y no reemplazan la revisión del expediente ni de los estados del despacho.</span>
         </div>
         """,
@@ -394,12 +394,47 @@ def _render_landing() -> None:
     st.markdown("<div style='height:34px'></div>", unsafe_allow_html=True)
     s1, s2, s3, s4 = st.columns(4)
     for col, num, lbl in [
-        (s1, "2× / día", "Barridos automáticos CPNU"),
+        (s1, "3× / día", "Barridos automáticos CPNU"),
         (s2, "< 8:00 a. m.", "Resumen diario en tu correo"),
         (s3, "100 %", "Datos aislados por firma"),
         (s4, "24 / 7", "Bóveda segura en Google Drive"),
     ]:
         col.markdown(f"<div class='v-stat-box'><div class='v-stat-num'>{num}</div><div class='v-stat-lbl'>{lbl}</div></div>", unsafe_allow_html=True)
+
+    # Demo interactiva en vivo sin registro (gancho principal de conversion)
+    st.markdown("<div class='v-section-title'>Pruébalo en vivo ahora mismo</div><div class='v-section-sub'>Consulta cualquier radicado real de 23 dígitos en la Rama Judicial sin crear cuenta.</div>", unsafe_allow_html=True)
+    with st.container(border=True):
+        dc1, dc2 = st.columns([3.2, 1.2])
+        with dc1:
+            rad_demo = st.text_input(
+                "Radicado de 23 dígitos (ejemplo real listo)",
+                value="11001418900720260156000",
+                key="demo_rad_pub",
+            )
+        with dc2:
+            st.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
+            buscar_demo = st.button("Consultar proceso", type="primary", key="btn_demo_pub", use_container_width=True)
+        if buscar_demo:
+            try:
+                from rama_judicial import revisar_radicado_completo
+                with st.spinner("Consultando Rama Judicial en vivo..."):
+                    st.session_state["demo_cpnu_res"] = revisar_radicado_completo(rad_demo, pausa_segundos=0.1, max_reintentos=2, timeout=12)
+            except Exception as exc:
+                st.warning(f"No fue posible conectar en este momento ({exc}).")
+        dres = st.session_state.get("demo_cpnu_res")
+        if dres:
+            if dres.get("estado") == "ok":
+                acts_d = dres.get("actuaciones") or []
+                st.success(f"Encontrado · {dres.get('despacho', '')} · Total actuaciones: {len(acts_d)}")
+                for a in acts_d[:3]:
+                    f_a = str(a.get("fechaActuacion", ""))[:10]
+                    t_a = str(a.get("actuacion", ""))
+                    st.markdown(f"<div class='walaw-card'><span class='walaw-fecha'>{f_a}</span><strong>{t_a}</strong></div>", unsafe_allow_html=True)
+                st.caption("Para ver el historial completo, descargar PDFs y activar alertas automáticas, elige un plan.")
+            elif dres.get("estado") == "no_consultado":
+                st.warning("La Rama Judicial no respondió en este momento. Intenta en unos minutos.")
+            else:
+                st.error(dres.get("error", "No se encontraron resultados."))
 
     # Comparativa antes vs despues (idea de producto)
     st.markdown("<div class='v-section-title'>Antes vs. Con Insolvencia OS</div><div class='v-section-sub'>La diferencia real en tiempo, orden y tranquilidad para tu firma.</div>", unsafe_allow_html=True)
@@ -434,7 +469,7 @@ def _render_landing() -> None:
     p1, p2, p3 = st.columns(3)
     for col, n, tit, desc in [
         (p1, "PASO 01", "Registra el expediente", "Elige si es un caso nuevo (viabilidad) o uno ya radicado (control de 23 dígitos). Sube su Excel .xlsm y desprendibles."),
-        (p2, "PASO 02", "Vigilamos por ti", "Consultamos CPNU a las 4:00 a. m. y 3:00 p. m. con reintentos automáticos si la página de la Rama se cae."),
+        (p2, "PASO 02", "Vigilamos por ti", "Consultamos CPNU a las 8:30 a. m., 12:30 p. m. y 5:30 p. m. (lunes a viernes) con reintentos automáticos si la página de la Rama se cae."),
         (p3, "PASO 03", "Recibe solo novedades", "Si el juzgado publicó algo nuevo, te llega un resumen limpio antes de las 8:00 a. m. con acceso directo al expediente."),
     ]:
         col.markdown(f"<div class='v-card'><div class='v-mono'>{n}</div><h4 style='margin:8px 0 6px;'>{tit}</h4><p style='margin:0;color:#52525B;font-size:13.8px;line-height:1.5;'>{desc}</p></div>", unsafe_allow_html=True)
@@ -457,12 +492,23 @@ def _render_landing() -> None:
                 unsafe_allow_html=True,
             )
 
+    # Hoja de ruta (lo que viene)
+    st.markdown("<div class='v-section-title'>Próximamente en Insolvencia OS</div><div class='v-section-sub'>Seguimos construyendo funciones nuevas cada mes para tu firma.</div>", unsafe_allow_html=True)
+    r1, r2, r3, r4 = st.columns(4)
+    for col, tag, tit in [
+        (r1, "Q1 2027", "Portal del cliente para subir desprendibles"),
+        (r2, "Q1 2027", "Alertas automáticas por WhatsApp"),
+        (r3, "Q2 2027", "Integración con SAMAI (Consejo de Estado)"),
+        (r4, "Q2 2027", "Carga masiva de radicados desde Excel"),
+    ]:
+        col.markdown(f"<div class='v-card' style='padding:14px 16px;'><div class='v-mono'>{tag}</div><div style='font-weight:600;font-size:13.5px;color:#09090B;margin-top:6px;'>{tit}</div></div>", unsafe_allow_html=True)
+
     # FAQ amplias y convincentes
     st.markdown("<div class='v-section-title'>Preguntas frecuentes</div><div class='v-section-sub'>Resolvemos las dudas más comunes antes de activar tu firma.</div>", unsafe_allow_html=True)
     faqs = [
         (
             "¿Qué pasa si la página de la Rama Judicial se cae durante la revisión?",
-            "La Consulta de Procesos Nacional Unificada (CPNU) suele presentar intermitencias y errores temporales. Por eso nuestro motor realiza los barridos en horarios de menor congestión (4:00 a. m. y 3:00 p. m.) e incorpora reintentos automáticos con pausas inteligentes. Si aun así un despacho no responde, el proceso queda marcado explícitamente como 'No consultado' en tu reporte diario, para que nunca confundas una caída del portal con ausencia de movimientos judiciales."
+            "La Consulta de Procesos Nacional Unificada (CPNU) suele presentar intermitencias y errores temporales. Por eso nuestro motor realiza los barridos en horarios de menor congestión (8:30 a. m., 12:30 p. m. y 5:30 p. m., L-V) e incorpora reintentos automáticos con pausas inteligentes. Si aun así un despacho no responde, el proceso queda marcado explícitamente como 'No consultado' en tu reporte diario, para que nunca confundas una caída del portal con ausencia de movimientos judiciales."
         ),
         (
             "¿Mis archivos Excel de Correspondencia (.xlsm) pierden sus macros al subirlos?",
@@ -588,6 +634,36 @@ def _render_planes() -> None:
                 f"https://wa.me/{WHATSAPP_NUMERO}?text=Hola,%20quiero%20activar%20el%20plan%20{nombre}%20de%20Insolvencia%20OS",
                 use_container_width=True,
             )
+
+    st.markdown("<div class='v-section-title' style='font-size:1.55rem !important;margin-top:34px !important;'>Comparativa detallada de planes</div>", unsafe_allow_html=True)
+    st.markdown(
+        """
+        <table class="v-table">
+          <thead>
+            <tr>
+              <th>Característica</th>
+              <th>Básico ($149.000)</th>
+              <th>Profesional ($349.000)</th>
+              <th>Firma ($749.000)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Procesos vigilados</td><td>Hasta 100</td><td>Hasta 500</td><td>Hasta 2.000</td></tr>
+            <tr><td>Usuarios del equipo</td><td>Hasta 3</td><td>Hasta 10</td><td>Ilimitados</td></tr>
+            <tr><td>Consulta automática CPNU</td><td>1× al día (4:00 a. m.)</td><td>3× al día (8:30, 12:30, 5:30)</td><td>2× al día + prioridad</td></tr>
+            <tr><td>Resumen diario antes de 8 a. m.</td><td>✓</td><td>✓</td><td>✓</td></tr>
+            <tr><td>Correspondencia (.xlsm) en Drive</td><td>✓</td><td>✓</td><td>✓</td></tr>
+            <tr><td>Control Desprendibles FF.MM.</td><td>—</td><td>✓</td><td>✓</td></tr>
+            <tr><td>Kanban, Agenda y Vencimientos</td><td>Básico</td><td>Completo</td><td>Completo</td></tr>
+            <tr><td>Exportar historial / PDFs CPNU</td><td>CSV</td><td>Excel + PDFs</td><td>Excel + PDFs</td></tr>
+            <tr><td>Finanzas, Cartera y Auditoría</td><td>—</td><td>Cartera</td><td>Completo + Logs</td></tr>
+            <tr><td>Correo respaldo y OTP bancario</td><td>✓</td><td>✓</td><td>✓</td></tr>
+            <tr><td>Soporte y carga inicial</td><td>Correo</td><td>WhatsApp</td><td>Prioritario 1 a 1</td></tr>
+          </tbody>
+        </table>
+        """,
+        unsafe_allow_html=True,
+    )
 
     st.markdown("<div style='height:24px'></div>", unsafe_allow_html=True)
     with st.container(border=True):
