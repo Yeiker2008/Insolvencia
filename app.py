@@ -34,6 +34,8 @@ def ahora_colombia():
     return datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=5)
 
 st.set_page_config(page_title="Insolvencia OS | Enterprise", page_icon="⚖", layout="wide", initial_sidebar_state="collapsed")
+from estilos_walaw import aplicar_tema_walaw
+aplicar_tema_walaw()
 
 try:
     from fpdf import FPDF
