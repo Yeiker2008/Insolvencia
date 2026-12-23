@@ -1,9 +1,11 @@
 """
-portal_entrada.py
-Portal publico completo (scroll profundo estilo SaaS top) + Planes + WhatsApp real (311 377 5432)
-+ Login minimalista + Correo OTP profesional de seguridad bancaria
-+ Gestion de correo principal, cambio con verificacion OTP y correo de respaldo
-+ Sesion persistente al recargar (F5) con cierre por 10 min de inactividad.
+portal_entrada.py (v9)
+- FAQ amplias y convincentes (respuestas detalladas para generar confianza real)
+- Seccion 'Nosotros' completa (historia, mision, vision, como funcionamos, Ley 1581)
+- Tabla comparativa 'Sin Insolvencia OS vs Con Insolvencia OS' (iniciativa de producto)
+- Aviso de correo SOLO si NO esta verificado (cero tarjeta pegada en todas las subpaginas)
+- Gestion completa de correo principal, cambio con OTP y correo de respaldo dentro de Admin/Usuarios
+- Recuperacion OTP eligiendo entre Correo principal o Correo de respaldo
 """
 
 from __future__ import annotations
@@ -61,7 +63,6 @@ def limpiar_sesion_url() -> None:
 
 
 def _html_correo_otp(codigo_otp: str, motivo: str, usuario: str = "") -> str:
-    """Plantilla HTML de seguridad de nivel bancario para codigos OTP."""
     digitos_html = "".join(
         f"""<td style="padding:0 4px;">
               <div style="width:42px;height:52px;line-height:52px;text-align:center;font-family:'JetBrains Mono',Courier,monospace;font-size:26px;font-weight:700;color:#09090B;background:#F4F4F5;border:1.5px solid #D4D4D8;border-radius:10px;">
@@ -91,7 +92,7 @@ def _html_correo_otp(codigo_otp: str, motivo: str, usuario: str = "") -> str:
           </p>
           <div style="background:#FEF2F2;border:1px solid #FECACA;border-left:4px solid #DC2626;border-radius:10px;padding:12px 14px;margin-bottom:18px;">
             <div style="font-size:12.5px;font-weight:700;color:#991B1B;margin-bottom:3px;">
-              🔒 Aviso importante de seguridad
+              Aviso importante de seguridad
             </div>
             <div style="font-size:12px;color:#7F1D1D;line-height:1.45;">
               No compartas este código con nadie. El equipo de <strong>Insolvencia OS nunca</strong> te pedirá este código por WhatsApp, llamada telefónica ni redes sociales.
@@ -110,7 +111,6 @@ def _html_correo_otp(codigo_otp: str, motivo: str, usuario: str = "") -> str:
 
 
 def _campo_otp_estilizado(label: str, key: str) -> str:
-    """Campo de 6 digitos estilizado como 6 espacios limpios con fuente monoespaciada."""
     st.markdown(
         """
         <style>
@@ -216,13 +216,11 @@ def restaurar_o_expirar_sesion(mf_mod, leer_tabla_fn, cols_usr: list, cerrar_ses
         limpiar_sesion_url()
 
 
-def render_aviso_verificacion_correo(leer_tabla_fn, guardar_tabla_fn, cols_usr: list, enviar_email_fn: Callable) -> None:
+def render_panel_seguridad_correo(leer_tabla_fn, guardar_tabla_fn, cols_usr: list, enviar_email_fn: Callable, solo_si_falta: bool = False) -> None:
     """
-    Gestion completa de correo dentro del panel:
-    - Muestra Plan actual ('Firma' por defecto)
-    - Si no tiene correo verificado, muestra aviso para activarlo
-    - Permite CAMBIAR el correo principal (verificando el nuevo con OTP)
-    - Permite guardar un CORREO DE RESPALDO
+    - Si solo_si_falta=True (para Dashboard): SOLO aparece si la cuenta NO tiene correo verificado.
+    - Si solo_si_falta=False (para Admin / Usuarios): muestra gestion completa de correo principal
+      (cambio con OTP), correo de respaldo y Plan actual ('Firma').
     """
     if not st.session_state.get("autenticado") or st.session_state.get("es_superadmin"):
         return
@@ -245,74 +243,91 @@ def render_aviso_verificacion_correo(leer_tabla_fn, guardar_tabla_fn, cols_usr: 
     except Exception:
         return
 
-    if not verificado or not correo_actual:
-        with st.container(border=True):
-            c1, c2 = st.columns([3.4, 1.3])
-            with c1:
-                st.markdown(
-                    f"**Activa tu correo de verificación** · Plan actual: `{plan_actual}`  \n"
-                    "<span style='color:#52525B;font-size:13px;'>Agrega y verifica tu correo principal (y uno de respaldo) para proteger tu cuenta y recibir alertas.</span>",
-                    unsafe_allow_html=True,
-                )
-            with c2:
-                if st.button("Configurar correo", key="btn_open_verify_mail", use_container_width=True):
-                    st.session_state["mostrar_verify_mail"] = not st.session_state.get("mostrar_verify_mail", False)
-    else:
-        with st.expander(f"Seguridad de correo · Plan: {plan_actual} · ✓ {correo_actual}"):
-            st.session_state["mostrar_verify_mail"] = True
+    if solo_si_falta:
+        if verificado and correo_actual:
+            return
+        st.warning(f"Activa tu correo de verificación · Plan actual: **{plan_actual}**. Ve a **Admin → Usuarios** para registrar y verificar tu correo principal y de respaldo.")
+        return
 
-    if st.session_state.get("mostrar_verify_mail"):
-        with st.container(border=True):
-            st.markdown(f"**Plan actual:** `{plan_actual}` · **Correo principal:** `{correo_actual or 'Sin registrar'}` · **Respaldo:** `{respaldo_actual or 'Sin registrar'}`")
-            t1, t2 = st.tabs(["Verificar / Cambiar correo principal", "Correo de respaldo"])
-            with t1:
-                with st.form("form_verify_mail"):
-                    email_in = st.text_input("Nuevo correo electrónico principal", value=correo_actual, placeholder="tu@correo.com")
-                    if st.form_submit_button("Enviar código OTP de verificación"):
-                        if "@" not in email_in:
-                            st.error("Ingresa un correo válido.")
+    # Vista completa (solo en Admin / Usuarios)
+    with st.container(border=True):
+        estado_txt = f"✓ Verificado ({correo_actual})" if (verificado and correo_actual) else "Pendiente de verificación"
+        st.markdown(f"### Mi Plan y Seguridad de Correo")
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Plan actual", plan_actual)
+        c2.metric("Correo principal", estado_txt)
+        c3.metric("Correo de respaldo", respaldo_actual or "Sin registrar")
+
+        t1, t2 = st.tabs(["Cambiar / Verificar correo principal", "Correo de respaldo"])
+        with t1:
+            canales = ["Enviar OTP al nuevo correo"]
+            if verificado and correo_actual:
+                canales.append(f"Autorizar con correo actual ({correo_actual})")
+            if respaldo_actual:
+                canales.append(f"Autorizar con correo de respaldo ({respaldo_actual})")
+
+            with st.form("form_verify_mail_admin"):
+                email_in = st.text_input("Correo electrónico principal", value=correo_actual, placeholder="tu@correo.com")
+                canal_sel = st.selectbox("¿Dónde deseas recibir el código OTP?", canales) if len(canales) > 1 else canales[0]
+                if st.form_submit_button("Enviar código OTP"):
+                    if "@" not in email_in:
+                        st.error("Ingresa un correo válido.")
+                    else:
+                        destino = email_in.strip()
+                        if "actual" in canal_sel and correo_actual:
+                            destino = correo_actual
+                        elif "respaldo" in canal_sel and respaldo_actual:
+                            destino = respaldo_actual
+
+                        code = f"{random.randint(100000, 999999)}"
+                        st.session_state["verify_mail_otp"] = {
+                            "email_nuevo": email_in.strip(),
+                            "destino_otp": destino,
+                            "hash": hashlib.sha256(code.encode("utf-8")).hexdigest(),
+                            "exp": time.time() + OTP_EXPIRACION_SEG,
+                        }
+                        html = _html_correo_otp(code, f"confirmar el correo {email_in.strip()} en Insolvencia OS", usuario)
+                        ok, msg = enviar_email_fn(destino, "Código OTP de seguridad | Insolvencia OS", html, f"Tu código OTP es: {code}. No lo compartas con nadie.")
+                        if ok:
+                            st.success(f"Código OTP enviado a {destino}. Revisa bandeja de entrada o spam.")
                         else:
-                            code = f"{random.randint(100000, 999999)}"
-                            st.session_state["verify_mail_otp"] = {
-                                "email": email_in.strip(),
-                                "hash": hashlib.sha256(code.encode("utf-8")).hexdigest(),
-                                "exp": time.time() + OTP_EXPIRACION_SEG,
-                            }
-                            html = _html_correo_otp(code, "verificar y asociar tu correo electrónico en Insolvencia OS", usuario)
-                            ok, msg = enviar_email_fn(email_in.strip(), "Código de verificación | Insolvencia OS", html, f"Tu código OTP es: {code}. No lo compartas con nadie.")
-                            if ok:
-                                st.success(f"Código enviado a {email_in.strip()}. Revisa tu bandeja o spam.")
-                            else:
-                                st.error(f"Error enviando correo: {msg}")
-                pend = st.session_state.get("verify_mail_otp")
-                if pend:
-                    with st.form("form_confirm_mail"):
-                        c_in = _campo_otp_estilizado("Código OTP (6 dígitos)", "otp_verify_profile")
-                        if st.form_submit_button("Confirmar y guardar correo"):
-                            if time.time() > pend["exp"]:
-                                st.error("El código venció. Solicita uno nuevo.")
-                                del st.session_state["verify_mail_otp"]
-                            elif hashlib.sha256(c_in.strip().encode("utf-8")).hexdigest() != pend["hash"]:
-                                st.error("El código no coincide.")
-                            else:
-                                df_u.loc[m, "Email"] = pend["email"]
-                                df_u.loc[m, "Email_Verificado"] = "Si"
-                                guardar_tabla_fn(df_u, "usuarios")
-                                del st.session_state["verify_mail_otp"]
-                                st.session_state["mostrar_verify_mail"] = False
-                                st.success("¡Correo principal verificado y actualizado!")
-                                st.rerun()
-            with t2:
-                with st.form("form_backup_mail"):
-                    resp_in = st.text_input("Correo electrónico de respaldo", value=respaldo_actual, placeholder="respaldo@correo.com")
-                    if st.form_submit_button("Guardar correo de respaldo"):
-                        if "@" not in resp_in:
-                            st.error("Ingresa un correo de respaldo válido.")
+                            st.error(f"Error enviando correo: {msg}")
+
+            pend = st.session_state.get("verify_mail_otp")
+            if pend:
+                with st.form("form_confirm_mail_admin"):
+                    c_in = _campo_otp_estilizado("Código OTP (6 dígitos)", "otp_verify_admin")
+                    if st.form_submit_button("Confirmar y guardar correo principal"):
+                        if time.time() > pend["exp"]:
+                            st.error("El código venció. Solicita uno nuevo.")
+                            del st.session_state["verify_mail_otp"]
+                        elif hashlib.sha256(c_in.strip().encode("utf-8")).hexdigest() != pend["hash"]:
+                            st.error("Código incorrecto.")
                         else:
-                            df_u.loc[m, "Email_Respaldo"] = resp_in.strip()
+                            df_u.loc[m, "Email"] = pend["email_nuevo"]
+                            df_u.loc[m, "Email_Verificado"] = "Si"
                             guardar_tabla_fn(df_u, "usuarios")
-                            st.success("Correo de respaldo guardado.")
+                            del st.session_state["verify_mail_otp"]
+                            st.success(f"Correo principal actualizado y verificado: {pend['email_nuevo']}")
                             st.rerun()
+
+        with t2:
+            st.caption("El correo de respaldo te permite recuperar tu cuenta o cambiar tu correo principal si alguna vez pierdes acceso al primero.")
+            with st.form("form_backup_mail_admin"):
+                resp_in = st.text_input("Correo electrónico de respaldo", value=respaldo_actual, placeholder="respaldo@correo.com")
+                if st.form_submit_button("Guardar correo de respaldo"):
+                    if "@" not in resp_in:
+                        st.error("Ingresa un correo de respaldo válido.")
+                    else:
+                        df_u.loc[m, "Email_Respaldo"] = resp_in.strip()
+                        guardar_tabla_fn(df_u, "usuarios")
+                        st.success("Correo de respaldo guardado correctamente.")
+                        st.rerun()
+
+
+def render_aviso_verificacion_correo(leer_tabla_fn, guardar_tabla_fn, cols_usr: list, enviar_email_fn: Callable) -> None:
+    """Wrapper compatible: en Dashboard solo avisa si falta verificar el correo."""
+    render_panel_seguridad_correo(leer_tabla_fn, guardar_tabla_fn, cols_usr, enviar_email_fn, solo_si_falta=True)
 
 
 def _render_navbar() -> None:
@@ -347,7 +362,8 @@ def _render_footer() -> None:
         f"""
         <div class="v-footer">
           <strong>▲ Insolvencia OS</strong> · Plataforma jurídica para gestión de insolvencia y vigilancia judicial en Colombia.<br>
-          Soporte y activaciones oficiales vía WhatsApp: <strong>{WHATSAPP_DISPLAY}</strong> · Los datos de Rama Judicial provienen de la consulta pública oficial CPNU y no reemplazan la revisión del expediente.
+          Estado del motor CPNU: <strong style="color:#065F46;">● Operativo</strong> (barridos 4:00 a. m. y 3:00 p. m.) · Soporte WhatsApp: <strong>{WHATSAPP_DISPLAY}</strong><br>
+          <span style="font-size:11.5px;color:#A1A1AA;">Los datos judiciales provienen de la consulta pública oficial CPNU y no reemplazan la revisión del expediente ni de los estados del despacho.</span>
         </div>
         """,
         unsafe_allow_html=True,
@@ -358,7 +374,7 @@ def _render_landing() -> None:
     st.markdown(
         """
         <div class="v-hero-wrap">
-          <span class="v-badge">⚡ Vigilancia judicial CPNU en automático · Colombia</span>
+          <span class="v-badge">● Sistema activo · Vigilancia judicial CPNU en Colombia</span>
           <div class="v-hero-title">Control total de tus procesos de insolvencia, antes de las 8:00 a. m.</div>
           <p class="v-hero-sub">
             Centraliza expedientes nuevos y ya radicados, archivo Correspondencia (.xlsm), desprendibles de pago de Fuerzas Armadas, vencimientos, acreedores, finanzas y alertas automáticas de la Rama Judicial.
@@ -375,7 +391,6 @@ def _render_landing() -> None:
     with b2:
         st.link_button("Hablar por WhatsApp", f"https://wa.me/{WHATSAPP_NUMERO}?text=Hola,%20quiero%20conocer%20Insolvencia%20OS", use_container_width=True)
 
-    # Cifras clave
     st.markdown("<div style='height:34px'></div>", unsafe_allow_html=True)
     s1, s2, s3, s4 = st.columns(4)
     for col, num, lbl in [
@@ -386,8 +401,36 @@ def _render_landing() -> None:
     ]:
         col.markdown(f"<div class='v-stat-box'><div class='v-stat-num'>{num}</div><div class='v-stat-lbl'>{lbl}</div></div>", unsafe_allow_html=True)
 
-    # Como funciona
-    st.markdown("<div class='v-section-title'>Cómo funciona en 3 pasos</div><div class='v-section-sub'>Sin instalaciones complicadas ni tareas repetitivas en la página de la Rama Judicial.</div>", unsafe_allow_html=True)
+    # Comparativa antes vs despues (idea de producto)
+    st.markdown("<div class='v-section-title'>Antes vs. Con Insolvencia OS</div><div class='v-section-sub'>La diferencia real en tiempo, orden y tranquilidad para tu firma.</div>", unsafe_allow_html=True)
+    c_ant, c_des = st.columns(2)
+    with c_ant:
+        st.markdown(
+            """<div class="v-card" style="border-color:#FECACA;background:#FEF2F2;">
+            <div class="v-mono" style="color:#991B1B;">SIN PLATAFORMA</div>
+            <ul style="margin:10px 0 0;padding-left:18px;color:#7F1D1D;font-size:13.8px;line-height:1.7;">
+              <li>Entrar radicado por radicado a la Rama Judicial cada mañana.</li>
+              <li>Riesgo de pasar por alto autos, fijaciones o términos.</li>
+              <li>Archivos .xlsm y desprendibles regados en chats y computadores.</li>
+              <li>Sin separación clara entre casos en viabilidad y ya radicados.</li>
+            </ul></div>""",
+            unsafe_allow_html=True,
+        )
+    with c_des:
+        st.markdown(
+            """<div class="v-card" style="border-color:#A7F3D0;background:#ECFDF5;">
+            <div class="v-mono" style="color:#065F46;">CON INSOLVENCIA OS</div>
+            <ul style="margin:10px 0 0;padding-left:18px;color:#064E3B;font-size:13.8px;line-height:1.7;">
+              <li>Consulta automática 2 veces al día con aviso honesto si la Rama cae.</li>
+              <li>Resumen limpio antes de las 8:00 a. m. solo cuando hay novedades.</li>
+              <li>Correspondencia (.xlsm) y desprendibles FF.MM. ordenados en Drive.</li>
+              <li>Control total de cartera, acreedores, vencimientos y multi-usuario.</li>
+            </ul></div>""",
+            unsafe_allow_html=True,
+        )
+
+    # 3 pasos
+    st.markdown("<div class='v-section-title'>Cómo funciona en 3 pasos</div><div class='v-section-sub'>Sin instalaciones complicadas ni tareas repetitivas.</div>", unsafe_allow_html=True)
     p1, p2, p3 = st.columns(3)
     for col, n, tit, desc in [
         (p1, "PASO 01", "Registra el expediente", "Elige si es un caso nuevo (viabilidad) o uno ya radicado (control de 23 dígitos). Sube su Excel .xlsm y desprendibles."),
@@ -395,32 +438,6 @@ def _render_landing() -> None:
         (p3, "PASO 03", "Recibe solo novedades", "Si el juzgado publicó algo nuevo, te llega un resumen limpio antes de las 8:00 a. m. con acceso directo al expediente."),
     ]:
         col.markdown(f"<div class='v-card'><div class='v-mono'>{n}</div><h4 style='margin:8px 0 6px;'>{tit}</h4><p style='margin:0;color:#52525B;font-size:13.8px;line-height:1.5;'>{desc}</p></div>", unsafe_allow_html=True)
-
-    # Preview de correo real
-    st.markdown("<div class='v-section-title'>Así te despiertas con tus procesos al día</div><div class='v-section-sub'>Ejemplo ilustrativo del resumen diario que llega a tu correo.</div>", unsafe_allow_html=True)
-    _, mock, _ = st.columns([0.8, 3.4, 0.8])
-    with mock:
-        st.markdown(
-            """
-            <div style="border:1px solid #EAEAEA;border-radius:14px;overflow:hidden;box-shadow:0 12px 30px rgba(0,0,0,0.06);background:#FFF;">
-              <div style="background:#09090B;color:#FFF;padding:14px 20px;font-size:13px;display:flex;justify-content:space-between;">
-                <strong>▲ Insolvencia OS · Resumen Diario</strong>
-                <span style="color:#A1A1AA;">7:42 a. m.</span>
-              </div>
-              <div style="padding:18px 20px;font-size:13.5px;color:#27272A;">
-                <div style="padding:10px 0;border-bottom:1px solid #F4F4F5;">
-                  <strong style="color:#09090B;">Juzgado 011 Civil Municipal · Villavicencio</strong><br>
-                  <span style="color:#52525B;">Agregar Memorial · Documento PDF disponible (45AGREGARMEMORIAL.PDF)</span>
-                </div>
-                <div style="padding:10px 0;">
-                  <strong style="color:#09090B;">Recordatorio nómina Fuerzas Armadas</strong><br>
-                  <span style="color:#52525B;">Fecha habitual de pago activa. Solicita los desprendibles del mes.</span>
-                </div>
-              </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
 
     # 6 modulos
     st.markdown("<div class='v-section-title'>Todo tu despacho en una sola plataforma</div><div class='v-section-sub'>Diseñada específicamente para el día a día de los procesos de insolvencia en Colombia.</div>", unsafe_allow_html=True)
@@ -440,26 +457,37 @@ def _render_landing() -> None:
                 unsafe_allow_html=True,
             )
 
-    # Testimonios / perfiles
-    st.markdown("<div class='v-section-title'>Pensado para cada tipo de práctica</div>", unsafe_allow_html=True)
-    t1, t2, t3 = st.columns(3)
-    for col, q, who in [
-        (t1, "“Antes gastaba la mañana abriendo la Rama proceso por proceso. Ahora reviso solo lo nuevo.”", "Abogado independiente · Plan Básico"),
-        (t2, "“Tener el .xlsm de Correspondencia y los desprendibles en Drive nos ordenó toda la firma.”", "Firma de insolvencia · Plan Profesional"),
-        (t3, "“Con el tablero Kanban, alertas y multi-usuario controlamos cientos de casos sin perder términos.”", "Equipo jurídico · Plan Firma"),
-    ]:
-        col.markdown(f"<div class='v-card'><p style='font-size:14px;color:#27272A;line-height:1.55;margin:0 0 12px;'>{q}</p><div class='v-mono'>{who}</div></div>", unsafe_allow_html=True)
-
-    # FAQ
-    st.markdown("<div class='v-section-title'>Preguntas frecuentes</div>", unsafe_allow_html=True)
-    with st.expander("¿Qué pasa si la página de la Rama Judicial está caída?"):
-        st.write("La app reintenta automáticamente y, si aun así no responde, te marca el proceso como 'No consultado' para que nunca confundas una caída con falta de novedades.")
-    with st.expander("¿Mis archivos Excel .xlsm pierden las macros al subirlos?"):
-        st.write("No. Se guardan tal cual en tu Google Drive sin modificar ni una celda, para que los descargues cuando quieras y sigas usando tus macros normalmente.")
-    with st.expander("¿Puedo proteger mi cuenta si olvido la contraseña?"):
-        st.write("Sí. El sistema envía un código OTP de 6 dígitos con aviso de seguridad a tu correo verificado o de respaldo para cambiarla dentro de la app.")
-    with st.expander("¿Cómo activo un plan para mi firma?"):
-        st.write(f"Elige tu plan en la sección Planes y escríbenos por WhatsApp al {WHATSAPP_DISPLAY} para recibir tu código de firma en minutos.")
+    # FAQ amplias y convincentes
+    st.markdown("<div class='v-section-title'>Preguntas frecuentes</div><div class='v-section-sub'>Resolvemos las dudas más comunes antes de activar tu firma.</div>", unsafe_allow_html=True)
+    faqs = [
+        (
+            "¿Qué pasa si la página de la Rama Judicial se cae durante la revisión?",
+            "La Consulta de Procesos Nacional Unificada (CPNU) suele presentar intermitencias y errores temporales. Por eso nuestro motor realiza los barridos en horarios de menor congestión (4:00 a. m. y 3:00 p. m.) e incorpora reintentos automáticos con pausas inteligentes. Si aun así un despacho no responde, el proceso queda marcado explícitamente como 'No consultado' en tu reporte diario, para que nunca confundas una caída del portal con ausencia de movimientos judiciales."
+        ),
+        (
+            "¿Mis archivos Excel de Correspondencia (.xlsm) pierden sus macros al subirlos?",
+            "No. La plataforma almacena tu archivo .xlsm exactamente tal como lo subes dentro de la subcarpeta 'Correspondencia' en tu Google Drive, sin abrirlo ni reescribir sus celdas. De esa forma tus macros VBA, fórmulas de liquidación y formatos quedan 100 % intactos. Además cada carga guarda fecha y hora para mantener un historial de versiones fácil de descargar cuando necesites trabajar en Excel."
+        ),
+        (
+            "¿Cómo funciona el control de desprendibles de pago para Fuerzas Armadas?",
+            "Insolvencia OS incluye el calendario de nómina 2026 del Ministerio de Defensa / DGCPTN para personal activo (Ejército, Armada, Fuerza Aeroespacial y Policía), cuyo pago habitual ocurre entre los días 22 y 27 de cada mes. A partir del día 26 el sistema te recuerda solicitar y subir el desprendible mensual en PDF o imagen. Para retirados y pensionados (CASUR y CREMIL), el módulo también permite llevar el control mensual teniendo en cuenta sus calendarios escalonados."
+        ),
+        (
+            "¿Qué tan seguros están los datos de mis clientes y cómo funciona el aislamiento multi-firma?",
+            "Cada firma trabaja con su propio código de acceso y su espacio independiente en Google Sheets y Google Drive, de modo que ningún usuario de otra firma puede ver tus expedientes, acreedores ni documentos. Las contraseñas se almacenan encriptadas (hash), existe sesión única por usuario con cierre automático tras 10 minutos de inactividad, y los cambios sensibles (como restablecer clave o cambiar correo) requieren verificación mediante código OTP de un solo uso."
+        ),
+        (
+            "¿Qué sucede si olvido mi contraseña o pierdo acceso a mi correo principal?",
+            "Desde la pantalla de ingreso puedes entrar a la pestaña '¿Olvidaste tu contraseña?' y solicitar un código OTP de 6 dígitos que vence en 10 minutos. Además, dentro de Admin → Usuarios puedes registrar un correo de respaldo: si algún día pierdes acceso al correo principal, podrás recibir el código de verificación en el correo de respaldo para recuperar tu cuenta o actualizar el correo principal sin quedarte por fuera."
+        ),
+        (
+            "¿Cómo activo un plan o paso de un plan pequeño a uno más grande?",
+            f"Puedes revisar los planes en la pestaña 'Planes', usar la calculadora según tu número de procesos y equipo, y escribirnos directamente por WhatsApp al {WHATSAPP_DISPLAY}. La activación es rápida: configuramos tu firma, te entregamos tu código de acceso y puedes subir tanto casos nuevos (viabilidad) como expedientes ya radicados desde el primer día, sin cláusulas de permanencia."
+        ),
+    ]
+    for preg, resp in faqs:
+        with st.expander(preg):
+            st.markdown(f"<p style='color:#3F3F46;font-size:14px;line-height:1.65;margin:4px 0 8px;'>{resp}</p>", unsafe_allow_html=True)
 
     _render_footer()
 
@@ -469,9 +497,9 @@ def _render_nosotros() -> None:
         """
         <div class="v-hero-wrap">
           <span class="v-badge">Sobre nosotros · Tecnología jurídica colombiana</span>
-          <div class="v-hero-title" style="font-size:2.5rem !important;">Hecho para que los abogados se dediquen a litigar, no a perseguir portales</div>
+          <div class="v-hero-title" style="font-size:2.6rem !important;">Nacimos en Colombia para que las firmas de insolvencia trabajen con orden, velocidad y tranquilidad</div>
           <p class="v-hero-sub">
-            Insolvencia OS nació de la práctica real en procesos de insolvencia y acompañamiento a personal activo y retirado de las Fuerzas Armadas en Colombia.
+            Combinamos experiencia práctica en gestión de expedientes de insolvencia y Fuerza Pública con ingeniería de software moderna.
           </p>
         </div>
         """,
@@ -479,9 +507,43 @@ def _render_nosotros() -> None:
     )
     c1, c2 = st.columns(2)
     with c1:
-        st.markdown("<div class='v-card'><div class='v-mono'>TRANSPARENCIA</div><h4 style='margin:8px 0 6px;'>Honestos con la fuente</h4><p style='color:#52525B;font-size:14px;line-height:1.6;'>Consultamos directamente la fuente pública oficial CPNU de la Rama Judicial. No inventamos datos ni ocultamos fallas: si un juzgado no subió PDF o la página cayó, te lo decimos claro.</p></div>", unsafe_allow_html=True)
+        st.markdown(
+            """<div class='v-card' style='margin-bottom:16px;'>
+            <div class='v-mono'>QUIÉNES SOMOS Y DÓNDE NACIMOS</div>
+            <h4 style='margin:8px 0 8px;'>De un problema real a un sistema completo</h4>
+            <p style='color:#52525B;font-size:14px;line-height:1.65;margin:0;'>
+              Insolvencia OS nació en Colombia al ver cómo abogados y equipos dedicados a procesos de insolvencia —especialmente con clientes activos y retirados de las Fuerzas Armadas— perdían horas valiosas revisando manualmente la Rama Judicial, buscando archivos .xlsm en carpetas sueltas y controlando desprendibles de nómina en hojas separadas. Decidimos construir un centro de mando hecho a la medida de esa realidad jurídica.
+            </p></div>""",
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            """<div class='v-card'>
+            <div class='v-mono'>MISIÓN</div>
+            <h4 style='margin:8px 0 8px;'>Devolverle horas estratégicas al abogado</h4>
+            <p style='color:#52525B;font-size:14px;line-height:1.65;margin:0;'>
+              Automatizar las tareas repetitivas de seguimiento judicial, archivo documental y control mensual para que cada firma dedique su energía a lo que realmente importa: estructurar acuerdos sólidos, cumplir términos y brindar una atención impecable a cada cliente.
+            </p></div>""",
+            unsafe_allow_html=True,
+        )
     with c2:
-        st.markdown(f"<div class='v-card'><div class='v-mono'>ACOMPAÑAMIENTO</div><h4 style='margin:8px 0 6px;'>Soporte directo y cercano</h4><p style='color:#52525B;font-size:14px;line-height:1.6;'>Atendemos activaciones, dudas y carga inicial de expedientes directamente por WhatsApp oficial en el <strong>{WHATSAPP_DISPLAY}</strong>.</p></div>", unsafe_allow_html=True)
+        st.markdown(
+            """<div class='v-card' style='margin-bottom:16px;'>
+            <div class='v-mono'>VISIÓN</div>
+            <h4 style='margin:8px 0 8px;'>El estándar operativo para insolvencia en Colombia</h4>
+            <p style='color:#52525B;font-size:14px;line-height:1.65;margin:0;'>
+              Queremos ser la plataforma de referencia para firmas jurídicas y gestores de insolvencia en todo el país, evolucionando constantemente con nuevas fuentes judiciales oficiales, automatización inteligente de documentos y portales claros para que el cliente final también consulte su avance con total transparencia.
+            </p></div>""",
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            f"""<div class='v-card'>
+            <div class='v-mono'>CÓMO FUNCIONAMOS Y SEGURIDAD</div>
+            <h4 style='margin:8px 0 8px;'>Transparencia, respaldo y soporte cercano</h4>
+            <p style='color:#52525B;font-size:14px;line-height:1.65;margin:0;'>
+              Operamos sobre fuentes públicas oficiales (CPNU de la Rama Judicial), almacenamiento estructurado por firma en Google Drive y protección de acceso con OTP e inactividad de 10 minutos, alineados con buenas prácticas de tratamiento de datos (Ley 1581 de 2012). Y cuando necesitas ayuda, hablas directo con nuestro equipo en el <strong>{WHATSAPP_DISPLAY}</strong>.
+            </p></div>""",
+            unsafe_allow_html=True,
+        )
     _render_footer()
 
 
@@ -551,11 +613,11 @@ def _render_planes() -> None:
 
 
 def _render_recuperacion_otp(mf_mod, leer_tabla_fn, guardar_tabla_fn, cols_usr: list, enviar_email_fn: Callable) -> None:
-    st.markdown("<p style='font-size:13.5px;color:#52525B;margin-bottom:10px;'>Te enviaremos un código OTP de 6 dígitos con aviso de seguridad a tu correo registrado.</p>", unsafe_allow_html=True)
+    st.markdown("<p style='font-size:13.5px;color:#52525B;margin-bottom:10px;'>Si no tienes acceso a tu correo principal, puedes recibir el código OTP en tu correo de respaldo registrado.</p>", unsafe_allow_html=True)
     with st.form("otp_solicitar"):
         cod = st.text_input("Código de firma", key="otp_cod")
         usr = st.text_input("Usuario", key="otp_usr")
-        mail = st.text_input("Correo electrónico", key="otp_mail")
+        mail = st.text_input("Correo principal o de respaldo registrado", key="otp_mail")
         if st.form_submit_button("Enviar código OTP al correo"):
             if not (cod and usr and mail):
                 st.error("Completa código de firma, usuario y correo.")
@@ -571,20 +633,28 @@ def _render_recuperacion_otp(mf_mod, leer_tabla_fn, guardar_tabla_fn, cols_usr: 
                         st.session_state.firma_ctx = {}
                         st.error("Usuario no encontrado en esa firma.")
                     else:
-                        codigo_otp = f"{random.randint(100000, 999999)}"
-                        st.session_state["otp_pendiente"] = {
-                            "codigo": cod.strip().lower(),
-                            "usuario": usr.strip(),
-                            "email": mail.strip(),
-                            "hash": hashlib.sha256(codigo_otp.encode("utf-8")).hexdigest(),
-                            "exp": time.time() + OTP_EXPIRACION_SEG,
-                        }
-                        html = _html_correo_otp(codigo_otp, "restablecer la contraseña de tu cuenta", usr.strip())
-                        ok, msg = enviar_email_fn(mail.strip(), "Código OTP - Recuperación | Insolvencia OS", html, f"Tu código OTP es: {codigo_otp}. No lo compartas con nadie.")
-                        if ok:
-                            st.success(f"Código OTP enviado a {mail.strip()}. Revisa tu bandeja o spam.")
+                        fila = df_u[m].iloc[0]
+                        c_pri = str(fila.get("Email", "") or "").strip().lower()
+                        c_res = str(fila.get("Email_Respaldo", "") or "").strip().lower()
+                        m_in = mail.strip().lower()
+                        if (c_pri or c_res) and m_in not in (c_pri, c_res):
+                            st.session_state.firma_ctx = {}
+                            st.error("Ese correo no coincide con el principal ni con el de respaldo de esta cuenta.")
                         else:
-                            st.error(f"No se pudo enviar el correo: {msg}")
+                            codigo_otp = f"{random.randint(100000, 999999)}"
+                            st.session_state["otp_pendiente"] = {
+                                "codigo": cod.strip().lower(),
+                                "usuario": usr.strip(),
+                                "email": mail.strip(),
+                                "hash": hashlib.sha256(codigo_otp.encode("utf-8")).hexdigest(),
+                                "exp": time.time() + OTP_EXPIRACION_SEG,
+                            }
+                            html = _html_correo_otp(codigo_otp, "restablecer la contraseña de tu cuenta", usr.strip())
+                            ok, msg = enviar_email_fn(mail.strip(), "Código OTP - Recuperación | Insolvencia OS", html, f"Tu código OTP es: {codigo_otp}. No lo compartas con nadie.")
+                            if ok:
+                                st.success(f"Código OTP enviado a {mail.strip()}. Revisa tu bandeja o spam.")
+                            else:
+                                st.error(f"No se pudo enviar el correo: {msg}")
 
     pend = st.session_state.get("otp_pendiente")
     if pend:

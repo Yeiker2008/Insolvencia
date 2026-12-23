@@ -101,6 +101,7 @@ def aplicar_tema_walaw() -> None:
         }
 
         /* Limpia barras viejas */
+        [data-testid="stForm"] { border-top: 1px solid #EAEAEA !important; border-radius: 12px !important; box-shadow: none !important; }
         .module-card, .module-card-gold, .module-card-blue {
             border-top: none !important;
             box-shadow: none !important;

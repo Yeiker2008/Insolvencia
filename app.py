@@ -32,6 +32,7 @@ from portal_entrada import (
     restaurar_o_expirar_sesion,
     limpiar_sesion_url,
     render_aviso_verificacion_correo,
+    render_panel_seguridad_correo,
 )
 
 
@@ -2644,6 +2645,7 @@ elif st.session_state.pagina_actual == 'Finanzas':
 
 # --- 11. USUARIOS ---
 elif st.session_state.pagina_actual == 'Usuarios':
+    render_panel_seguridad_correo(leer_tabla, guardar_tabla, COLS_USR, enviar_email, solo_si_falta=False)
     if not es_jefa():
         st.error("⛔ Solo la administradora de la firma puede gestionar usuarios.")
     else:
