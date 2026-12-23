@@ -1,0 +1,45 @@
+name: Vigilancia Rama Judicial y Alertas Diarias
+
+on:
+  schedule:
+    # 4:00 a. m. Colombia (UTC-5) = 09:00 UTC
+    - cron: "0 9 * * *"
+    # 3:00 p. m. Colombia (UTC-5) = 20:00 UTC
+    - cron: "0 20 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  vigilancia:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Instalar dependencias
+        run: |
+          pip install pandas requests
+
+      - name: Ejecutar alertas diarias CPNU
+        env:
+          GMAIL_USUARIO: ${{ secrets.GMAIL_USUARIO }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          ALERTAS_EMAIL_DESTINO: ${{ secrets.ALERTAS_EMAIL_DESTINO }}
+        run: python alertas_diarias.py
+
+      - name: Guardar cache de ultimas actuaciones
+        run: |
+          if [ -f estado_rama_cache.json ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add estado_rama_cache.json
+            git diff --staged --quiet || git commit -m "Actualiza cache Rama Judicial"
+            git push
+          fi
