@@ -1,7 +1,8 @@
 """
 estilos_walaw.py
-Sistema de diseno global inspirado en Walaw (blanco limpio, azul marino #0F2744,
-tipografia Inter, botones outline para acciones secundarias y tarjetas suaves).
+Override global estilo Walaw con alta especificidad para ganarle al CSS anterior
+de app.py: tipografia Inter en toda la app, fondo #F8FAFC, tarjetas blancas limpias
+y botones secundarios en blanco outline (solo primarios en azul marino #0F2744).
 """
 
 from __future__ import annotations
@@ -13,148 +14,155 @@ def aplicar_tema_walaw() -> None:
     st.markdown(
         """
         <style>
-        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 
-        html, body, [class*="css"] {
-            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif !important;
+        html, body, .stApp, .stApp *:not(.material-icons):not([data-testid="stIconMaterial"]) {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !important;
         }
-        .stApp {
+
+        html body .stApp {
             background-color: #F8FAFC !important;
             color: #0F172A !important;
         }
-        .block-container {
-            padding-top: 2rem !important;
+
+        html body .block-container {
+            padding-top: 1.5rem !important;
             padding-bottom: 3rem !important;
             max-width: 1180px !important;
         }
-        h1 {
+
+        /* Quita la barra dorada vacia de module-card-gold */
+        .module-card, .module-card-gold, .module-card-blue {
+            border-top: none !important;
+            box-shadow: none !important;
+            background: transparent !important;
+            padding: 0 !important;
+            min-height: 0 !important;
+            margin: 0 !important;
+        }
+
+        /* Titulos modernos sin serif */
+        html body .stApp h1,
+        html body .stApp h2,
+        html body .stApp h3,
+        html body .stApp h4,
+        html body .stApp [class*="hero"] *,
+        html body .stApp [class*="kpi"] * {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif !important;
+            letter-spacing: -0.02em !important;
+        }
+
+        html body .stApp h1 {
             color: #0F2744 !important;
             font-weight: 700 !important;
-            letter-spacing: -0.025em !important;
-            font-size: 1.95rem !important;
-            margin-bottom: 0.25rem !important;
+            font-size: 1.9rem !important;
         }
-        h2, h3, h4 {
-            color: #0F2744 !important;
-            font-weight: 600 !important;
-            letter-spacing: -0.015em !important;
-        }
-        [data-testid="stVerticalBlockBorderWrapper"] {
+
+        /* Contenedores blancos limpios */
+        html body .stApp [data-testid="stVerticalBlockBorderWrapper"] {
             background: #FFFFFF !important;
             border: 1px solid #E2E8F0 !important;
             border-radius: 14px !important;
-            box-shadow: 0 1px 3px rgba(15, 39, 68, 0.04), 0 4px 14px rgba(15, 39, 68, 0.03) !important;
+            box-shadow: 0 1px 3px rgba(15, 39, 68, 0.04) !important;
             padding: 18px 22px !important;
         }
-        .card-title {
-            color: #0F2744 !important;
-            font-size: 0.78rem !important;
-            font-weight: 700 !important;
-            text-transform: uppercase !important;
-            letter-spacing: 0.06em !important;
-            margin-bottom: 12px !important;
-        }
-        .stTextInput input, .stTextArea textarea, .stSelectbox div[data-baseweb="select"] {
+
+        /* Inputs limpios */
+        html body .stApp .stTextInput input,
+        html body .stApp .stTextArea textarea,
+        html body .stApp .stSelectbox div[data-baseweb="select"] {
             background-color: #FFFFFF !important;
             border: 1px solid #CBD5E1 !important;
             border-radius: 10px !important;
             color: #0F172A !important;
-            font-size: 0.94rem !important;
         }
-        .stTextInput input:focus, .stTextArea textarea:focus {
+        html body .stApp .stTextInput input:focus,
+        html body .stApp .stTextArea textarea:focus {
             border-color: #0F2744 !important;
             box-shadow: 0 0 0 3px rgba(15, 39, 68, 0.08) !important;
         }
-        .stButton > button,
-        .stDownloadButton > button,
-        .stLinkButton > a {
+
+        /* BOTONES SECUNDARIOS: blancos outline (estilo Walaw) */
+        html body .stApp .stButton > button,
+        html body .stApp .stDownloadButton > button,
+        html body .stApp .stLinkButton > a {
+            background: #FFFFFF !important;
             background-color: #FFFFFF !important;
             color: #0F2744 !important;
             border: 1px solid #CBD5E1 !important;
             border-radius: 10px !important;
             font-weight: 500 !important;
             font-size: 0.87rem !important;
-            padding: 0.46rem 0.95rem !important;
+            padding: 0.48rem 0.95rem !important;
             box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
             transition: all 0.15s ease !important;
         }
-        .stButton > button:hover,
-        .stDownloadButton > button:hover,
-        .stLinkButton > a:hover {
+        html body .stApp .stButton > button:hover,
+        html body .stApp .stDownloadButton > button:hover,
+        html body .stApp .stLinkButton > a:hover {
+            background: #F1F5F9 !important;
             background-color: #F1F5F9 !important;
             border-color: #0F2744 !important;
             color: #0F2744 !important;
         }
-        .stButton > button[kind="primary"],
-        .stDownloadButton > button[kind="primary"],
-        .stFormSubmitButton > button {
+
+        /* BOTONES PRIMARIOS: solo estos van en azul marino solido */
+        html body .stApp .stButton > button[kind="primary"],
+        html body .stApp .stDownloadButton > button[kind="primary"],
+        html body .stApp .stFormSubmitButton > button {
+            background: #0F2744 !important;
             background-color: #0F2744 !important;
             color: #FFFFFF !important;
             border: 1px solid #0F2744 !important;
             font-weight: 600 !important;
         }
-        .stButton > button[kind="primary"]:hover,
-        .stDownloadButton > button[kind="primary"]:hover,
-        .stFormSubmitButton > button:hover {
-            background-color: #1B3B64 !important;
-            border-color: #1B3B64 !important;
+        html body .stApp .stButton > button[kind="primary"] *,
+        html body .stApp .stDownloadButton > button[kind="primary"] *,
+        html body .stApp .stFormSubmitButton > button * {
             color: #FFFFFF !important;
         }
-        .stButton > button:disabled {
-            background-color: #F8FAFC !important;
+        html body .stApp .stButton > button[kind="primary"]:hover,
+        html body .stApp .stDownloadButton > button[kind="primary"]:hover,
+        html body .stApp .stFormSubmitButton > button:hover {
+            background: #1B3B64 !important;
+            background-color: #1B3B64 !important;
+            border-color: #1B3B64 !important;
+        }
+
+        /* Deshabilitados */
+        html body .stApp .stButton > button:disabled {
+            background: #F8FAFC !important;
             color: #94A3B8 !important;
             border-color: #E2E8F0 !important;
             box-shadow: none !important;
         }
-        .stTabs [data-baseweb="tab-list"] {
-            gap: 6px;
-            border-bottom: 1px solid #E2E8F0;
-            padding-bottom: 4px;
+
+        /* Tabs limpias */
+        html body .stApp .stTabs [data-baseweb="tab-list"] {
+            gap: 6px !important;
+            border-bottom: 1px solid #E2E8F0 !important;
         }
-        .stTabs [data-baseweb="tab"] {
-            border-radius: 8px 8px 0 0 !important;
-            padding: 8px 14px !important;
-            font-weight: 500 !important;
-            color: #475569 !important;
-        }
-        .stTabs [aria-selected="true"] {
+        html body .stApp .stTabs [aria-selected="true"] {
             color: #0F2744 !important;
             font-weight: 600 !important;
             border-bottom: 2px solid #0F2744 !important;
         }
-        [data-testid="stMetric"] {
+
+        /* Tarjetas personalizadas de actuaciones */
+        .walaw-card {
             background: #FFFFFF !important;
             border: 1px solid #E2E8F0 !important;
             border-radius: 12px !important;
-            padding: 14px 16px !important;
-            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03) !important;
-        }
-        section[data-testid="stSidebar"] {
-            background-color: #FFFFFF !important;
-            border-right: 1px solid #E2E8F0 !important;
-        }
-        .stAlert {
-            border-radius: 10px !important;
-            border: 1px solid #E2E8F0 !important;
-        }
-        .walaw-card {
-            background: #FFFFFF;
-            border: 1px solid #E2E8F0;
-            border-radius: 12px;
-            padding: 14px 18px;
-            margin-bottom: 8px;
-            transition: border-color 0.15s ease, box-shadow 0.15s ease;
-        }
-        .walaw-card:hover {
-            border-color: #CBD5E1;
-            box-shadow: 0 3px 10px rgba(15, 39, 68, 0.05);
+            padding: 14px 18px !important;
+            margin-bottom: 8px !important;
+            box-shadow: 0 1px 2px rgba(15, 39, 68, 0.03) !important;
         }
         .walaw-hero {
-            background: linear-gradient(135deg, #0F2744 0%, #1B3B64 100%);
-            color: #FFFFFF;
-            border-radius: 14px;
-            padding: 20px 24px;
-            margin-bottom: 16px;
+            background: linear-gradient(135deg, #0F2744 0%, #1B3B64 100%) !important;
+            color: #FFFFFF !important;
+            border-radius: 14px !important;
+            padding: 20px 24px !important;
+            margin-bottom: 16px !important;
         }
         .walaw-hero h2 { color: #FFFFFF !important; margin: 0 0 4px 0; font-size: 1.25rem; }
         .walaw-hero p { color: #CBD5E1 !important; margin: 0; font-size: 0.9rem; }

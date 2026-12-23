@@ -34,8 +34,6 @@ def ahora_colombia():
     return datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=5)
 
 st.set_page_config(page_title="Insolvencia OS | Enterprise", page_icon="⚖", layout="wide", initial_sidebar_state="collapsed")
-from estilos_walaw import aplicar_tema_walaw
-aplicar_tema_walaw()
 
 try:
     from fpdf import FPDF
@@ -1495,7 +1493,6 @@ elif st.session_state.pagina_actual == 'Nuevo':
     tab_nuevo, tab_editar = st.tabs(["➕ Apertura de Nuevo Caso", "✏️ Modificar Expediente Existente"])
     
     with tab_nuevo:
-        st.markdown("<div class='module-card module-card-gold'>", unsafe_allow_html=True)
         tipo_ingreso_exp = render_selector_tipo_ingreso()
         with st.form("nuevo_exp"):
             c1, c2, c3 = st.columns(3)
@@ -1540,7 +1537,6 @@ elif st.session_state.pagina_actual == 'Nuevo':
                     estructurar_carpetas(str(cc), nom)
                     st.success("Expediente creado, financiero configurado y sincronizado en Google Sheets.")
                     st.rerun()
-        st.markdown("</div>", unsafe_allow_html=True)
         
     with tab_editar:
         st.markdown("<div class='module-card module-card-blue'>", unsafe_allow_html=True)
@@ -2824,3 +2820,7 @@ elif st.session_state.pagina_actual == 'Papelera':
         st.success("✨ La papelera está vacía. No hay expedientes eliminados.")
         
     st.markdown("</div>", unsafe_allow_html=True)
+
+# --- OVERRIDE VISUAL GLOBAL ESTILO WALAW (va al final para ganar la cascada CSS) ---
+from estilos_walaw import aplicar_tema_walaw
+aplicar_tema_walaw()
