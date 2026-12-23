@@ -24,6 +24,7 @@ from nuevos_modulos import (
     render_modulo_correspondencia,
     render_modulo_desprendibles,
     inyectar_estilos_walaw,
+    render_resultado_cpnu_cards,
 )
 from rama_judicial import revisar_radicado_completo, limpiar_radicado
 
@@ -163,6 +164,34 @@ def obtener_id_subcarpeta_drive(cc, nom, nombre_subcarpeta):
         return None
     except Exception as e:
         print(f"⚠️ Error buscando subcarpeta en Drive: {type(e).__name__}")
+        return None
+
+def crear_subcarpeta_cliente_drive(cc, nom, nombre_subcarpeta):
+    """Crea la subcarpeta dentro de la carpeta del cliente en Drive si aun no existe."""
+    try:
+        token = obtener_token_fresco()
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        nombre_carpeta_cliente = f"{cc} - {nom}"
+        q1 = f"name='{nombre_carpeta_cliente}' and '{_boveda_id()}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false"
+        r1 = requests.get(f"https://www.googleapis.com/drive/v3/files?q={requests.utils.quote(q1)}", headers={"Authorization": f"Bearer {token}"}).json().get('files', [])
+        if not r1:
+            return None
+        cliente_id = r1[0]['id']
+        body = {
+            "name": nombre_subcarpeta,
+            "mimeType": "application/vnd.google-apps.folder",
+            "parents": [cliente_id],
+        }
+        r = requests.post("https://www.googleapis.com/drive/v3/files", headers=headers, json=body, timeout=15)
+        if r.status_code == 200:
+            new_id = r.json().get("id")
+            if new_id:
+                clave = f"{_fid()}|{cc}|{nom}|{nombre_subcarpeta}"
+                _almacen_cache()["carpetas"][clave] = new_id
+            return new_id
+        return None
+    except Exception as e:
+        print(f"Error creando subcarpeta en Drive: {e}")
         return None
 
 def subir_archivo_directo_drive(file_obj, filename, folder_id):
@@ -2031,32 +2060,27 @@ elif st.session_state.pagina_actual == 'Rastreador':
     st.markdown("<div class='aviso'><b>Cómo trabajar:</b> consulta cada portal con la cédula del deudor, descarga o captura el resultado y súbelo a la Bóveda del expediente (carpeta Juzgado o Financiero). Registra la fecha y el resultado en <i>Seguimiento procesal</i>.</div>", unsafe_allow_html=True)
 
     with st.container(border=True):
-        st.markdown("<p class='card-title'>Consulta automatica Rama Judicial (CPNU)</p>", unsafe_allow_html=True)
+        st.markdown("<p class='card-title'>Consulta automática Rama Judicial (CPNU)</p>", unsafe_allow_html=True)
         rad_input = st.text_input(
-            "Numero de radicado (23 digitos)",
+            "Número de radicado (23 dígitos)",
             placeholder="Ej: 11001400300120260012300",
             key="cpnu_rad_buscar",
         )
         if st.button("Consultar ahora en CPNU", type="primary", key="btn_cpnu_live"):
             with st.spinner("Consultando la API oficial de la Rama Judicial..."):
-                res_cpnu = revisar_radicado_completo(rad_input)
+                st.session_state["cpnu_ultimo_resultado"] = revisar_radicado_completo(
+                    rad_input,
+                    pausa_segundos=0.2,
+                    max_reintentos=2,
+                    timeout=12,
+                )
+
+        res_cpnu = st.session_state.get("cpnu_ultimo_resultado")
+        if res_cpnu:
             if res_cpnu["estado"] == "ok":
-                st.success(f"Proceso encontrado (ID CPNU: {res_cpnu.get('id_proceso')}) · {res_cpnu.get('despacho', '')}")
-                acts = res_cpnu.get("actuaciones") or []
-                if acts:
-                    filas_cpnu = [
-                        {
-                            "Fecha": str(a.get("fechaActuacion", ""))[:10],
-                            "Actuacion": a.get("actuacion", ""),
-                            "Anotacion": a.get("anotacion", ""),
-                        }
-                        for a in acts[:15]
-                    ]
-                    st.dataframe(pd.DataFrame(filas_cpnu), use_container_width=True, hide_index=True)
-                else:
-                    st.info("El proceso no registra actuaciones publicas todavia.")
+                render_resultado_cpnu_cards(res_cpnu)
             elif res_cpnu["estado"] == "no_consultado":
-                st.warning(f"No consultado: la Rama Judicial no respondio ({res_cpnu.get('error', '')}). Intenta en unos minutos.")
+                st.warning(f"No consultado: la Rama Judicial no respondió ({res_cpnu.get('error', '')}). Intenta en unos minutos.")
             else:
                 st.error(res_cpnu.get("error", "No se encontraron resultados."))
 
@@ -2194,9 +2218,26 @@ elif st.session_state.pagina_actual == 'Ficha':
 
 # --- NUEVO: SIMULADOR DE PROPUESTA DE PAGO ---
         with tabs_f[-2]:
-            render_modulo_correspondencia(cc_f, nom_f)
+            render_modulo_correspondencia(
+                cc_f,
+                nom_f,
+                obtener_id_subcarpeta_fn=obtener_id_subcarpeta_drive,
+                subir_drive_fn=subir_archivo_directo_drive,
+                listar_drive_fn=listar_y_descargar_archivos_drive,
+                descargar_drive_fn=descargar_archivo_drive,
+                crear_subcarpeta_fn=crear_subcarpeta_cliente_drive,
+            )
         with tabs_f[-1]:
-            render_modulo_desprendibles(cc_f, nom_f, str(dato.get("Fuerza", "Ejercito Nacional")))
+            render_modulo_desprendibles(
+                cc_f,
+                nom_f,
+                str(dato.get("Fuerza", "Ejército Nacional")),
+                obtener_id_subcarpeta_fn=obtener_id_subcarpeta_drive,
+                subir_drive_fn=subir_archivo_directo_drive,
+                listar_drive_fn=listar_y_descargar_archivos_drive,
+                descargar_drive_fn=descargar_archivo_drive,
+                crear_subcarpeta_fn=crear_subcarpeta_cliente_drive,
+            )
 
 elif st.session_state.pagina_actual == 'Simulador':
     st.markdown("<h1>Simulador de propuesta de pago</h1><p class='page-sub'>Estima cuánto podría pagar el deudor, en cuánto tiempo y cómo se repartiría entre sus acreedores por clase.</p>", unsafe_allow_html=True)

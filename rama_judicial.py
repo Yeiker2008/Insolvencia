@@ -3,11 +3,10 @@ rama_judicial.py
 Modulo para consultar procesos automaticamente en la Consulta de Procesos
 Nacional Unificada (CPNU) de la Rama Judicial de Colombia (API v2).
 
-Funciones principales:
-- limpiar_radicado(radicado)
-- consultar_proceso_cpnu(radicado, max_reintentos=3)
-- obtener_actuaciones_cpnu(id_proceso, max_reintentos=3)
-- revisar_radicado_completo(radicado, id_proceso_guardado=None)
+Incluye:
+- Busqueda por radicado de 23 digitos
+- Historial de actuaciones (modo rapido interactivo y modo batch con reintentos)
+- Listado y descarga de documentos adjuntos por actuacion
 """
 
 from __future__ import annotations
@@ -42,10 +41,10 @@ def limpiar_radicado(radicado: str) -> str:
 def _get_json(
     url: str,
     params: Optional[Dict[str, Any]] = None,
-    timeout: int = 20,
-    max_reintentos: int = 3,
+    timeout: int = 15,
+    max_reintentos: int = 2,
 ) -> Dict[str, Any]:
-    """Ejecuta GET con reintentos, backoff y manejo de caidas (502/503/504)."""
+    """Ejecuta GET con reintentos y manejo de caidas (502/503/504)."""
     ultimo_error = ""
     for intento in range(1, max_reintentos + 1):
         try:
@@ -75,7 +74,7 @@ def _get_json(
             ultimo_error = "Respuesta invalida (no JSON)"
 
         if intento < max_reintentos:
-            espera = (2 ** intento) + random.uniform(0.5, 2.0)
+            espera = (1.5 ** intento) + random.uniform(0.2, 0.8)
             time.sleep(espera)
 
     return {"ok": False, "data": None, "status": 0, "error": ultimo_error}
@@ -83,7 +82,8 @@ def _get_json(
 
 def consultar_proceso_cpnu(
     radicado: str,
-    max_reintentos: int = 3,
+    max_reintentos: int = 2,
+    timeout: int = 15,
 ) -> Dict[str, Any]:
     """Busca un proceso por su numero de radicacion de 23 digitos."""
     rad = limpiar_radicado(radicado)
@@ -101,7 +101,7 @@ def consultar_proceso_cpnu(
         "SoloActivos": "false",
         "pagina": 1,
     }
-    res = _get_json(url, params=params, max_reintentos=max_reintentos)
+    res = _get_json(url, params=params, timeout=timeout, max_reintentos=max_reintentos)
     if not res["ok"]:
         return {
             "estado": "no_consultado",
@@ -130,12 +130,13 @@ def consultar_proceso_cpnu(
 
 def obtener_actuaciones_cpnu(
     id_proceso: int | str,
-    max_reintentos: int = 3,
+    max_reintentos: int = 2,
+    timeout: int = 15,
 ) -> Dict[str, Any]:
     """Obtiene el historial de actuaciones usando el idProceso interno de CPNU."""
     url = f"{CPNU_BASE_URL}/Proceso/Actuaciones/{id_proceso}"
     params = {"pagina": 1}
-    res = _get_json(url, params=params, max_reintentos=max_reintentos)
+    res = _get_json(url, params=params, timeout=timeout, max_reintentos=max_reintentos)
     if not res["ok"]:
         return {
             "estado": "no_consultado",
@@ -151,23 +152,57 @@ def obtener_actuaciones_cpnu(
     }
 
 
+def obtener_documentos_actuacion(
+    id_reg_actuacion: int | str,
+    max_reintentos: int = 2,
+    timeout: int = 12,
+) -> List[Dict[str, Any]]:
+    """Lista los documentos publicos asociados a una actuacion de CPNU."""
+    url = f"{CPNU_BASE_URL}/Proceso/DocumentosActuacion/{id_reg_actuacion}"
+    res = _get_json(url, timeout=timeout, max_reintentos=max_reintentos)
+    if not res["ok"]:
+        return []
+    data = res.get("data")
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        return data.get("documentos") or []
+    return []
+
+
+def descargar_documento_cpnu(
+    id_reg_documento: int | str,
+    timeout: int = 30,
+) -> bytes:
+    """Descarga el contenido binario (PDF/archivo) de un documento de CPNU."""
+    url = f"{CPNU_BASE_URL}/Descarga/Documento/{id_reg_documento}"
+    try:
+        resp = requests.get(url, headers=DEFAULT_HEADERS, timeout=timeout)
+        if resp.status_code == 200 and resp.content:
+            return resp.content
+    except requests.RequestException:
+        pass
+    return b""
+
+
 def revisar_radicado_completo(
     radicado: str,
     id_proceso_guardado: Optional[int | str] = None,
-    pausa_segundos: float = 2.0,
+    pausa_segundos: float = 0.3,
+    max_reintentos: int = 2,
+    timeout: int = 15,
 ) -> Dict[str, Any]:
     """
     Revisa un proceso completo:
-    - Si ya tienes id_proceso_guardado, consulta directo las actuaciones (mas rapido).
+    - Si ya tienes id_proceso_guardado, consulta directo las actuaciones.
     - Si no, busca primero por radicado de 23 digitos y luego trae actuaciones.
-    Retorna estado: 'ok', 'no_consultado', 'no_encontrado' o 'radicado_invalido'.
     """
     rad = limpiar_radicado(radicado)
     id_proc = id_proceso_guardado
     despacho = ""
 
     if not id_proc:
-        busca = consultar_proceso_cpnu(rad)
+        busca = consultar_proceso_cpnu(rad, max_reintentos=max_reintentos, timeout=timeout)
         if busca["estado"] != "ok":
             return {
                 "estado": busca["estado"],
@@ -181,9 +216,10 @@ def revisar_radicado_completo(
         proc = busca["proceso"]
         id_proc = proc.get("idProceso")
         despacho = proc.get("despacho") or ""
-        time.sleep(pausa_segundos + random.uniform(0.3, 1.5))
+        if pausa_segundos > 0:
+            time.sleep(pausa_segundos)
 
-    acts_res = obtener_actuaciones_cpnu(id_proc)
+    acts_res = obtener_actuaciones_cpnu(id_proc, max_reintentos=max_reintentos, timeout=timeout)
     if acts_res["estado"] != "ok":
         return {
             "estado": "no_consultado",
