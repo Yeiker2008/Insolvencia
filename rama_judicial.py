@@ -5,7 +5,7 @@ Nacional Unificada (CPNU) de la Rama Judicial de Colombia (API v2).
 
 Incluye:
 - Busqueda por radicado de 23 digitos
-- Historial de actuaciones (modo rapido interactivo y modo batch con reintentos)
+- Historial de actuaciones con paginacion completa (multiples paginas)
 - Listado y descarga de documentos adjuntos por actuacion
 """
 
@@ -132,11 +132,12 @@ def obtener_actuaciones_cpnu(
     id_proceso: int | str,
     max_reintentos: int = 2,
     timeout: int = 15,
+    todas_las_paginas: bool = True,
+    max_paginas: int = 10,
 ) -> Dict[str, Any]:
-    """Obtiene el historial de actuaciones usando el idProceso interno de CPNU."""
+    """Obtiene el historial completo de actuaciones usando paginacion de CPNU."""
     url = f"{CPNU_BASE_URL}/Proceso/Actuaciones/{id_proceso}"
-    params = {"pagina": 1}
-    res = _get_json(url, params=params, timeout=timeout, max_reintentos=max_reintentos)
+    res = _get_json(url, params={"pagina": 1}, timeout=timeout, max_reintentos=max_reintentos)
     if not res["ok"]:
         return {
             "estado": "no_consultado",
@@ -144,11 +145,27 @@ def obtener_actuaciones_cpnu(
             "actuaciones": [],
         }
 
-    actuaciones: List[Dict[str, Any]] = (res["data"] or {}).get("actuaciones") or []
+    data = res["data"] or {}
+    actuaciones: List[Dict[str, Any]] = list(data.get("actuaciones") or [])
+    paginacion = data.get("paginacion") or {}
+    cant_paginas = int(paginacion.get("cantidadPaginas") or 1)
+
+    if todas_las_paginas and cant_paginas > 1:
+        limite = min(cant_paginas, max_paginas)
+        for pag in range(2, limite + 1):
+            time.sleep(0.15)
+            r_pag = _get_json(url, params={"pagina": pag}, timeout=timeout, max_reintentos=1)
+            if r_pag["ok"]:
+                lote = (r_pag["data"] or {}).get("actuaciones") or []
+                if not lote:
+                    break
+                actuaciones.extend(lote)
+
     return {
         "estado": "ok",
         "error": "",
         "actuaciones": actuaciones,
+        "total_paginas": cant_paginas,
     }
 
 
@@ -188,15 +205,12 @@ def descargar_documento_cpnu(
 def revisar_radicado_completo(
     radicado: str,
     id_proceso_guardado: Optional[int | str] = None,
-    pausa_segundos: float = 0.3,
+    pausa_segundos: float = 0.25,
     max_reintentos: int = 2,
     timeout: int = 15,
+    todas_las_paginas: bool = True,
 ) -> Dict[str, Any]:
-    """
-    Revisa un proceso completo:
-    - Si ya tienes id_proceso_guardado, consulta directo las actuaciones.
-    - Si no, busca primero por radicado de 23 digitos y luego trae actuaciones.
-    """
+    """Revisa un proceso completo trayendo todas sus paginas de actuaciones."""
     rad = limpiar_radicado(radicado)
     id_proc = id_proceso_guardado
     despacho = ""
@@ -219,7 +233,12 @@ def revisar_radicado_completo(
         if pausa_segundos > 0:
             time.sleep(pausa_segundos)
 
-    acts_res = obtener_actuaciones_cpnu(id_proc, max_reintentos=max_reintentos, timeout=timeout)
+    acts_res = obtener_actuaciones_cpnu(
+        id_proc,
+        max_reintentos=max_reintentos,
+        timeout=timeout,
+        todas_las_paginas=todas_las_paginas,
+    )
     if acts_res["estado"] != "ok":
         return {
             "estado": "no_consultado",

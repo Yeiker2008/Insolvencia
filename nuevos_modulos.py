@@ -4,13 +4,14 @@ Modulos integrados con Google Drive para tu app.py:
 1. render_selector_tipo_ingreso() -> Divide 'Nuevo' en Caso Nuevo (Viabilidad) vs Ya Radicado (Control)
 2. render_modulo_correspondencia() -> Subir, listar y descargar Excel (.xlsm) directo en Google Drive
 3. render_modulo_desprendibles()   -> Control mensual de desprendibles FF.MM. directo en Google Drive
-4. render_resultado_cpnu_cards()   -> Tarjetas limpias tipo Walaw para actuaciones CPNU + descarga PDFs
+4. render_resultado_cpnu_cards()   -> Tarjetas limpias CPNU + paginacion + exporte historial + descarga PDFs
 """
 
 from __future__ import annotations
 
 import datetime as dt
-import json
+import io
+import math
 from html import escape
 from pathlib import Path
 from typing import Callable, Optional
@@ -22,7 +23,6 @@ from rama_judicial import descargar_documento_cpnu, obtener_documentos_actuacion
 
 CARPETA_CORRESPONDENCIA = Path("boveda_local/correspondencia")
 CARPETA_DESPRENDIBLES = Path("boveda_local/desprendibles")
-CONTROL_DESPRENDIBLES_JSON = Path("boveda_local/control_desprendibles.json")
 
 # Fechas de pago nomina personal activo FF.MM. / Policia (Circular No. C20251113000451 - 2026)
 FECHAS_PAGO_ACTIVOS_2026 = {
@@ -81,6 +81,12 @@ def inyectar_estilos_walaw() -> None:
             font-weight: 600;
             padding: 2px 8px;
             border-radius: 999px;
+            margin-left: 6px;
+        }
+        .walaw-nodoc {
+            color: #9CA3AF;
+            font-size: 11.5px;
+            margin-top: 6px;
         }
         </style>
         """,
@@ -108,20 +114,101 @@ def _limpiar_texto_cpnu(val) -> str:
     return txt
 
 
-def render_resultado_cpnu_cards(res_cpnu: dict) -> None:
-    """Muestra las actuaciones CPNU en tarjetas limpias, sin 'None' y con descarga de PDFs."""
+def _generar_bytes_historial(df_hist: pd.DataFrame) -> tuple[bytes, str, str]:
+    """Intenta exportar a Excel (.xlsx); si no esta openpyxl, exporta a CSV."""
+    try:
+        buf = io.BytesIO()
+        with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+            df_hist.to_excel(writer, index=False, sheet_name="Actuaciones")
+        return (
+            buf.getvalue(),
+            "xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+    except Exception:
+        return (
+            df_hist.to_csv(index=False).encode("utf-8-sig"),
+            "csv",
+            "text/csv",
+        )
+
+
+def render_resultado_cpnu_cards(res_cpnu: dict, por_pagina: int = 10) -> None:
+    """Tarjetas limpias CPNU con paginacion, exporte de historial y descarga de PDFs."""
     inyectar_estilos_walaw()
-    st.success(
-        f"Proceso encontrado (ID CPNU: {res_cpnu.get('id_proceso')}) · {res_cpnu.get('despacho', '')}"
-    )
+    rad = _limpiar_texto_cpnu(res_cpnu.get("radicado"))
+    id_proc = _limpiar_texto_cpnu(res_cpnu.get("id_proceso"))
+    despacho = _limpiar_texto_cpnu(res_cpnu.get("despacho"))
+
+    st.success(f"Proceso encontrado (ID CPNU: {id_proc}) · {despacho}")
 
     acts = res_cpnu.get("actuaciones") or []
     if not acts:
         st.info("El proceso no registra actuaciones públicas todavía.")
         return
 
-    st.caption(f"Mostrando las {min(len(acts), 20)} actuaciones más recientes:")
-    for idx, a in enumerate(acts[:20]):
+    # Tabla para exportar historial completo
+    filas_export = [
+        {
+            "Radicado": rad,
+            "Despacho": despacho,
+            "Fecha": _limpiar_texto_cpnu(a.get("fechaActuacion"))[:10],
+            "Actuacion": _limpiar_texto_cpnu(a.get("actuacion")),
+            "Anotacion": _limpiar_texto_cpnu(a.get("anotacion")),
+            "Con_Documento_CPNU": "Si" if a.get("conDocumentos") else "No",
+        }
+        for a in acts
+    ]
+    df_export = pd.DataFrame(filas_export)
+    data_exp, ext_exp, mime_exp = _generar_bytes_historial(df_export)
+
+    b1, b2 = st.columns([1.6, 1.8])
+    with b1:
+        st.download_button(
+            f"⬇️ Exportar historial ({len(acts)} actuaciones .{ext_exp})",
+            data=data_exp,
+            file_name=f"historial_{rad or id_proc}.{ext_exp}",
+            mime=mime_exp,
+            use_container_width=True,
+        )
+    with b2:
+        st.link_button(
+            "📰 Ver estados en Publicaciones Procesales",
+            "https://publicacionesprocesales.ramajudicial.gov.co/",
+            use_container_width=True,
+        )
+
+    # Paginacion interactiva
+    total = len(acts)
+    total_paginas = max(1, math.ceil(total / por_pagina))
+    clave_pag = f"cpnu_pag_{id_proc}"
+    if clave_pag not in st.session_state:
+        st.session_state[clave_pag] = 1
+    pag_actual = min(max(1, st.session_state[clave_pag]), total_paginas)
+
+    if total_paginas > 1:
+        p1, p2, p3 = st.columns([1, 2, 1])
+        with p1:
+            if st.button("◀ Anterior", disabled=(pag_actual <= 1), key=f"prev_{id_proc}", use_container_width=True):
+                st.session_state[clave_pag] = pag_actual - 1
+                st.rerun()
+        with p2:
+            st.markdown(
+                f"<div style='text-align:center;padding-top:6px;color:#374151;font-size:13.5px;'>Página <b>{pag_actual}</b> de <b>{total_paginas}</b> · Total: <b>{total}</b> actuaciones</div>",
+                unsafe_allow_html=True,
+            )
+        with p3:
+            if st.button("Siguiente ▶", disabled=(pag_actual >= total_paginas), key=f"next_{id_proc}", use_container_width=True):
+                st.session_state[clave_pag] = pag_actual + 1
+                st.rerun()
+    else:
+        st.caption(f"Mostrando las {total} actuaciones registradas en CPNU:")
+
+    inicio = (pag_actual - 1) * por_pagina
+    fin = inicio + por_pagina
+    lote = acts[inicio:fin]
+
+    for idx, a in enumerate(lote, start=inicio):
         fecha = _limpiar_texto_cpnu(a.get("fechaActuacion"))[:10]
         actuacion = _limpiar_texto_cpnu(a.get("actuacion")) or "Actuación"
         anotacion = _limpiar_texto_cpnu(a.get("anotacion"))
@@ -134,6 +221,9 @@ def render_resultado_cpnu_cards(res_cpnu: dict) -> None:
             if anotacion
             else ""
         )
+        html_nodoc = (
+            "" if tiene_docs else "<div class='walaw-nodoc'>Sin archivo PDF adjunto en CPNU</div>"
+        )
         st.markdown(
             f"""
             <div class="walaw-card">
@@ -143,6 +233,7 @@ def render_resultado_cpnu_cards(res_cpnu: dict) -> None:
                 {badge_doc}
               </div>
               {html_anot}
+              {html_nodoc}
             </div>
             """,
             unsafe_allow_html=True,
@@ -152,7 +243,7 @@ def render_resultado_cpnu_cards(res_cpnu: dict) -> None:
             clave_docs = f"cpnu_docs_{id_reg_act}"
             c1, c2 = st.columns([1.4, 3])
             with c1:
-                if st.button(f"📎 Ver archivos", key=f"btn_docs_{id_reg_act}_{idx}"):
+                if st.button("📎 Ver archivos", key=f"btn_docs_{id_reg_act}_{idx}"):
                     with st.spinner("Buscando archivos en Rama Judicial..."):
                         st.session_state[clave_docs] = obtener_documentos_actuacion(id_reg_act)
             if clave_docs in st.session_state:
@@ -257,11 +348,6 @@ def render_modulo_correspondencia(
     descargar_drive_fn: Optional[Callable] = None,
     crear_subcarpeta_fn: Optional[Callable] = None,
 ) -> None:
-    """
-    Modulo Correspondencia:
-    Guarda y descarga archivos Excel (.xlsm / .xlsx) directo en Google Drive
-    (carpeta 'Correspondencia' del cliente), sin alterar sus macros VBA.
-    """
     render_banner_walaw(
         "Correspondencia (.xlsm)",
         f"Estudio, datos y cuentas de {nombre} ({cedula}). Conectado a Google Drive sin alterar tus macros.",
@@ -359,10 +445,6 @@ def render_modulo_desprendibles(
     descargar_drive_fn: Optional[Callable] = None,
     crear_subcarpeta_fn: Optional[Callable] = None,
 ) -> None:
-    """
-    Control mensual de desprendibles de pago (Fuerzas Armadas de Colombia),
-    guardado directo en Google Drive (subcarpeta 'Desprendibles').
-    """
     hoy = dt.date.today()
     fecha_est = FECHAS_PAGO_ACTIVOS_2026.get(hoy.month, "24 al 26 del mes")
 
