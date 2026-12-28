@@ -205,32 +205,21 @@ def construir_html(
     else:
         bloque_nov = ""
         if novedades:
-            filas = "".join(
-                f"""<tr>
-                  <td style="padding:10px;border-bottom:1px solid #EAEAEA;">
-                    <strong style="color:#09090B;">{x['cliente']}</strong><br>
-                    <span style="font-size:11.5px;color:#71717A;font-family:monospace;">{x['radicado']}</span>
-                  </td>
-                  <td style="padding:10px;border-bottom:1px solid #EAEAEA;font-size:13px;">
-                    <strong>{x['actuacion']}</strong><br>
-                    <span style="color:#52525B;">{x['anotacion']}</span>
-                  </td>
-                  <td style="padding:10px;border-bottom:1px solid #EAEAEA;font-size:12px;white-space:nowrap;">{x['fecha']}</td>
-                </tr>"""
+            tarjetas = "".join(
+                f"""<div style="border:1px solid #EAEAEA;border-radius:10px;padding:12px 14px;margin-bottom:10px;background:#FAFAFA;">
+                  <div style="font-size:11.5px;color:#71717A;margin-bottom:4px;">
+                    <span style="background:#09090B;color:#FFFFFF;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:700;margin-right:6px;">{x.get('etiqueta', 'Nueva')}</span>
+                    <strong>{x['fecha']}</strong>
+                  </div>
+                  <div style="font-size:14px;font-weight:700;color:#09090B;margin-bottom:2px;">{x['actuacion']}</div>
+                  <div style="font-size:12.5px;color:#52525B;line-height:1.45;margin-bottom:6px;">{x['anotacion']}</div>
+                  <div style="font-size:11.5px;color:#71717A;font-family:monospace;word-break:break-all;">{x['cliente']} · {x['radicado']}</div>
+                </div>"""
                 for x in novedades
             )
             bloque_nov = f"""
-            <h3 style="color:#09090B;margin:18px 0 8px;">Novedades encontradas ({len(novedades)})</h3>
-            <table style="width:100%;border-collapse:collapse;border:1px solid #EAEAEA;border-radius:10px;">
-              <thead>
-                <tr style="background:#F4F4F5;text-align:left;font-size:12px;">
-                  <th style="padding:8px 10px;">Cliente / Radicado</th>
-                  <th style="padding:8px 10px;">Actuación</th>
-                  <th style="padding:8px 10px;">Fecha</th>
-                </tr>
-              </thead>
-              <tbody>{filas}</tbody>
-            </table>
+            <h3 style="color:#09090B;margin:18px 0 8px;font-size:15px;">Novedades y recordatorios ({len(novedades)})</h3>
+            {tarjetas}
             """
         else:
             bloque_nov = """
@@ -360,23 +349,43 @@ def main() -> None:
                 if res["estado"] == "ok" and res.get("ultima_actuacion"):
                     ult = res["ultima_actuacion"]
                     id_ult = str(ult.get("idRegActuacion") or ult.get("fechaActuacion") or "")
+                    dia_hoy = hoy.strftime("%Y-%m-%d")
+                    datos_act = {
+                        "cliente": item["cliente"],
+                        "radicado": rad,
+                        "actuacion": ult.get("actuacion", "Actuación"),
+                        "anotacion": str(ult.get("anotacion") or "").replace("None", ""),
+                        "fecha": str(ult.get("fechaActuacion", ""))[:10],
+                    }
                     if id_ult and id_ult != str(prev.get("ultima_actuacion_id", "")):
-                        novedades.append(
-                            {
-                                "cliente": item["cliente"],
-                                "radicado": rad,
-                                "actuacion": ult.get("actuacion", "Actuación"),
-                                "anotacion": str(ult.get("anotacion") or "").replace("None", ""),
-                                "fecha": str(ult.get("fechaActuacion", ""))[:10],
-                            }
-                        )
+                        datos_act["etiqueta"] = "Nueva"
+                        novedades.append(datos_act)
+                        cache[k_cache] = {
+                            "id_proceso": res.get("id_proceso"),
+                            "ultima_actuacion_id": id_ult,
+                            "veces_avisada": 1,
+                            "ultimo_dia_aviso": dia_hoy,
+                            "ultima_revision": hoy.isoformat(),
+                        }
+                    elif int(prev.get("veces_avisada", 2)) < 2 and str(prev.get("ultimo_dia_aviso", "")) != dia_hoy:
+                        datos_act["etiqueta"] = "Recordatorio 2/2"
+                        novedades.append(datos_act)
+                        cache[k_cache] = {
+                            "id_proceso": res.get("id_proceso"),
+                            "ultima_actuacion_id": id_ult,
+                            "veces_avisada": 2,
+                            "ultimo_dia_aviso": dia_hoy,
+                            "ultima_revision": hoy.isoformat(),
+                        }
                     else:
                         sin_novedad += 1
-                    cache[k_cache] = {
-                        "id_proceso": res.get("id_proceso"),
-                        "ultima_actuacion_id": id_ult,
-                        "ultima_revision": hoy.isoformat(),
-                    }
+                        cache[k_cache] = {
+                            "id_proceso": res.get("id_proceso"),
+                            "ultima_actuacion_id": id_ult,
+                            "veces_avisada": int(prev.get("veces_avisada", 2)),
+                            "ultimo_dia_aviso": str(prev.get("ultimo_dia_aviso", dia_hoy)),
+                            "ultima_revision": hoy.isoformat(),
+                        }
                 else:
                     sin_novedad += 1
 
