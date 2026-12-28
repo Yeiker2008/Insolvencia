@@ -88,10 +88,16 @@ def buscar_control_sheet_id(creds: Credentials) -> str:
         headers=headers,
         timeout=20,
     ).json()
-    for f in r.get("files", []):
-        if "insolvencia" in f.get("name", "").lower() or "control" in f.get("name", "").lower():
-            print(f"Hoja de control detectada: {f['name']} ({f['id']})")
-            return f["id"]
+    gc_tmp = gspread.authorize(creds)
+    candidatos = sorted(r.get("files", []), key=lambda x: (0 if "insolvencia" in x.get("name", "").lower() else 1))
+    for f in candidatos:
+        try:
+            ss_tmp = gc_tmp.open_by_key(f["id"])
+            if "firmas" in [w.title.lower() for w in ss_tmp.worksheets()]:
+                print(f"Hoja de control Insolvencia encontrada: {f['name']} ({f['id']})")
+                return f["id"]
+        except Exception:
+            continue
     return ""
 
 
