@@ -1,11 +1,14 @@
 """
-paquete_juridico.py (v17)
+paquete_juridico.py (v18)
 Ampliacion retrocompatible de Insolvencia OS:
 1. Clientes Persona Natural (C.C., C.E., Pasaporte) y Persona Juridica (NIT + Rep. Legal)
 2. 5 categorias de proceso y campos clave compactos (sin saturar el formulario)
 3. Paquete Documental y Contratos por expediente con checklist visual
-4. Carga inteligente por lotes (PDF, JPG, JPEG, PNG) con OCR automatico en espanol
-   (Tesseract) y deduplicacion automatica por documento
+4. Carga inteligente por lotes (PDF, JPG, JPEG, PNG) con:
+   - OCR automatico en espanol (Tesseract)
+   - Exclusion dinamica del abogado/firma activa
+   - Deteccion previa de archivos ya subidos en Drive/paquete_documental
+   - Generacion directa del bloque de Reporte Diario tras guardar el lote
 5. Exportador de resumen para el Reporte Diario Operativo
 """
 
@@ -15,7 +18,7 @@ import datetime as dt
 import io
 import re
 import uuid
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import pandas as pd
 import streamlit as st
@@ -103,6 +106,46 @@ def _solo_digitos(txt: Any) -> str:
     return re.sub(r"\D", "", str(txt or ""))
 
 
+def _doc_key(tipo_doc: str, num_doc: str) -> str:
+    return _solo_digitos(num_doc) if tipo_doc != "Pasaporte" else str(num_doc).strip()
+
+
+def _detectar_abogados_firma_activa(df_meta: pd.DataFrame) -> Tuple[Set[str], Set[str]]:
+    """Recoge dinamicamente cedulas y correos de abogados de la firma activa para no confundirlos con clientes."""
+    ccs: Set[str] = {_solo_digitos(ABOGADA_DEFAULT["cc"])}
+    emails: Set[str] = {ABOGADA_DEFAULT["email"].lower()}
+
+    # 1. Abogados registrados previamente en expedientes_meta de esta firma
+    if not df_meta.empty:
+        if "Abogado_CC" in df_meta.columns:
+            for c in df_meta["Abogado_CC"].dropna().tolist():
+                d = _solo_digitos(c)
+                if len(d) >= 5:
+                    ccs.add(d)
+        if "Abogado_Email" in df_meta.columns:
+            for e in df_meta["Abogado_Email"].dropna().tolist():
+                em = str(e).strip().lower()
+                if "@" in em:
+                    emails.add(em)
+
+    # 2. Usuario/firma actualmente autenticado en sesion (multi-firma)
+    for k in ("usuario_email", "correo_usuario", "email_usuario", "user_email", "abogado_email"):
+        val = st.session_state.get(k)
+        if isinstance(val, str) and "@" in val:
+            emails.add(val.strip().lower())
+    for k in ("usuario_cc", "abogado_cc", "cedula_usuario", "pj_ab_cc"):
+        val = st.session_state.get(k)
+        if val:
+            d = _solo_digitos(val)
+            if len(d) >= 5:
+                ccs.add(d)
+    pj_mail = st.session_state.get("pj_ab_mail")
+    if isinstance(pj_mail, str) and "@" in pj_mail:
+        emails.add(pj_mail.strip().lower())
+
+    return ccs, emails
+
+
 def leer_meta_seguro(leer_tabla_fn) -> pd.DataFrame:
     try:
         return leer_tabla_fn("expedientes_meta", COLS_META).fillna("")
@@ -115,6 +158,16 @@ def leer_paquete_seguro(leer_tabla_fn) -> pd.DataFrame:
         return leer_tabla_fn("paquete_documental", COLS_PAQUETE).fillna("")
     except Exception:
         return pd.DataFrame(columns=COLS_PAQUETE)
+
+
+def _construir_bloque_reporte(nom: str, rad: str, t_proc: str, docs_lista: List[str], est: str) -> str:
+    docs_txt = ", ".join(docs_lista) if docs_lista else "Sin documentos cargados"
+    return (
+        f"- Cliente: {nom}\n"
+        f"  Radicado: {rad}\n"
+        f"  Tipo de entregable: {t_proc} ({docs_txt})\n"
+        f"  Estado: {est}"
+    )
 
 
 def render_campos_persona_y_proceso() -> Dict[str, str]:
@@ -247,12 +300,12 @@ def render_carga_inteligente_pdfs(
     subir_drive_fn: Optional[Callable] = None,
     crear_subcarpeta_fn: Optional[Callable] = None,
 ) -> None:
-    """Sube varios PDFs o fotos escaneadas (JPG/JPEG/PNG), aplica OCR si hace falta y agrupa sin duplicar."""
+    """Sube varios PDFs o fotos escaneadas (JPG/JPEG/PNG), aplica OCR, detecta repetidos y genera reporte."""
     st.markdown("#### Carga inteligente por lotes (PDFs y fotos escaneadas)")
     st.caption(
         "Sube contratos, anexos, poderes o fotos de CamScanner (`PDF`, `JPG`, `PNG`). "
-        "El sistema lee texto digital al instante o aplica OCR en español si viene escaneado, "
-        "agrupa varios archivos del mismo cliente por su documento y evita duplicados."
+        "Detecta texto digital o aplica OCR en español, ignora automáticamente al abogado de tu firma, "
+        "avisa si algún archivo ya fue subido y genera el reporte diario al finalizar."
     )
 
     archivos = st.file_uploader(
@@ -261,8 +314,23 @@ def render_carga_inteligente_pdfs(
         accept_multiple_files=True,
         key="ci_uploader_lote",
     )
+
+    # Si ya se proceso un lote en esta sesion, mostrar el acceso rapido al Reporte Diario
     if not archivos:
+        ultimo_rep = st.session_state.get("ci_ultimo_reporte", "")
+        if ultimo_rep:
+            with st.expander("📋 Último Reporte Diario generado (listo para copiar)", expanded=True):
+                st.code(ultimo_rep, language="text")
+                if st.button("Limpiar resumen", key="ci_btn_limpiar_rep"):
+                    st.session_state["ci_ultimo_reporte"] = ""
+                    st.rerun()
         return
+
+    df_meta = leer_meta_seguro(leer_tabla_fn)
+    df_paq = leer_paquete_seguro(leer_tabla_fn)
+
+    # 1. Exclusion dinamica del abogado/firma activa
+    ab_ccs, ab_emails = _detectar_abogados_firma_activa(df_meta)
 
     with st.spinner("Leyendo documentos (digital / OCR automático)..."):
         blobs: Dict[str, bytes] = {}
@@ -270,31 +338,64 @@ def render_carga_inteligente_pdfs(
         for f in archivos:
             data = f.getvalue()
             blobs[f.name] = data
-            resultados.append(analizar_pdf(f.name, data))
+            resultados.append(
+                analizar_pdf(
+                    f.name,
+                    data,
+                    abogados_cc_excluir=ab_ccs,
+                    abogados_email_excluir=ab_emails,
+                )
+            )
 
     grupos = agrupar_por_expediente(resultados)
     identificados = [g for g in grupos if not g.get("sin_texto")]
     sin_leer = [g for g in grupos if g.get("sin_texto")]
+
+    # 2. Deteccion previa de archivos ya subidos en paquete_documental / Drive
+    paq_existentes = set(
+        (str(r.get("Cedula", "")).strip(), str(r.get("Nombre_Archivo", "")).strip())
+        for _, r in df_paq.iterrows()
+    ) if not df_paq.empty else set()
+
+    total_ya_subidos = 0
+    filas_prev = []
+    for g in identificados:
+        doc_limpio = _doc_key(g.get("tipo_doc", "C.C."), g.get("documento", ""))
+        archs = g.get("archivos", [])
+        ya_estan = [a for a in archs if (doc_limpio, a) in paq_existentes]
+        total_ya_subidos += len(ya_estan)
+        if len(ya_estan) == len(archs) and len(archs) > 0:
+            estado_drive = "Ya cargado (se omite)"
+        elif len(ya_estan) > 0:
+            estado_drive = f"{len(ya_estan)}/{len(archs)} ya en Drive"
+        else:
+            estado_drive = "Nuevo"
+
+        metodos_unicos = ", ".join(dict.fromkeys(g.get("metodos", ["Digital"])))
+        filas_prev.append({
+            "Estado": estado_drive,
+            "Lectura": metodos_unicos,
+            "Cliente": g.get("nombre_cliente") or "(sin nombre)",
+            "Documento": f"{g.get('tipo_doc', 'C.C.')} {g.get('documento', '')}",
+            "Proceso": g.get("tipo_proceso", ""),
+            "Radicado": g.get("radicado", "Sin radicado asignado"),
+            "Archivos": f"{len(archs)} ({', '.join(g.get('categorias', []))})",
+        })
 
     cant_ocr = sum(1 for r in resultados if r.get("metodo_lectura") == "OCR")
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("Archivos leídos", len(resultados))
     m2.metric("Expedientes únicos", len(identificados))
     m3.metric("Leídos con OCR", cant_ocr)
-    m4.metric("Sin identificar", len(sin_leer))
+    m4.metric("Ya estaban en Drive", total_ya_subidos)
 
-    if identificados:
-        filas_prev = []
-        for g in identificados:
-            metodos_unicos = ", ".join(dict.fromkeys(g.get("metodos", ["Digital"])))
-            filas_prev.append({
-                "Lectura": metodos_unicos,
-                "Cliente": g.get("nombre_cliente") or "(sin nombre)",
-                "Documento": f"{g.get('tipo_doc', 'C.C.')} {g.get('documento', '')}",
-                "Proceso": g.get("tipo_proceso", ""),
-                "Radicado": g.get("radicado", "Sin radicado asignado"),
-                "Archivos": f"{len(g.get('archivos', []))} ({', '.join(g.get('categorias', []))})",
-            })
+    if total_ya_subidos > 0:
+        st.info(
+            f"Detecté **{total_ya_subidos}** archivo(s) que ya estaban cargados en el expediente. "
+            "Se omitirán automáticamente para no duplicar espacio en Drive."
+        )
+
+    if filas_prev:
         st.dataframe(pd.DataFrame(filas_prev), use_container_width=True, hide_index=True)
 
     # Desplegable DINAMICO solo si hubo archivos ilegibles (no fija ningun cliente)
@@ -320,20 +421,23 @@ def render_carga_inteligente_pdfs(
         st.info("No se pudo extraer ningún documento de identificación válido de los archivos subidos.")
         return
 
-    if st.button("Registrar expedientes y subir soportes", type="primary", key="ci_btn_registrar"):
-        df_meta = leer_meta_seguro(leer_tabla_fn)
-        df_paq = leer_paquete_seguro(leer_tabla_fn)
+    resubir = False
+    if total_ya_subidos > 0:
+        resubir = st.checkbox(
+            "Volver a subir a Drive los archivos que ya existían (crea copia nueva)",
+            value=False,
+            key="ci_chk_resubir",
+        )
 
+    if st.button("Registrar expedientes y subir soportes", type="primary", key="ci_btn_registrar"):
         ceds_existentes = set(_solo_digitos(c) for c in df_cli.get("Cedula", pd.Series(dtype=str)).tolist())
         ceds_meta_existentes = set(_solo_digitos(c) for c in df_meta.get("Cedula", pd.Series(dtype=str)).tolist())
-        paq_existentes = set(
-            (str(r.get("Cedula", "")).strip(), str(r.get("Nombre_Archivo", "")).strip())
-            for _, r in df_paq.iterrows()
-        ) if not df_paq.empty else set()
 
         nuevos_cli = []
         nuevos_meta = []
         nuevos_paq = []
+        bloques_reporte = []
+        omitidos = 0
         hoy = str(dt.date.today())
 
         # Reagrupar incorporando asignaciones manuales de archivos sin lectura
@@ -344,9 +448,9 @@ def render_carga_inteligente_pdfs(
                 mapa_grupos[dest]["archivos"] = list(mapa_grupos[dest]["archivos"]) + [s["nombre_archivo"]]
                 mapa_grupos[dest]["categorias"] = list(mapa_grupos[dest]["categorias"]) + [s["categoria_doc"]]
 
-        with st.spinner("Guardando expedientes y subiendo archivos a Drive..."):
+        with st.spinner("Guardando expedientes y subiendo archivos nuevos a Drive..."):
             for doc_id, g in mapa_grupos.items():
-                doc_limpio = _solo_digitos(doc_id) if g.get("tipo_doc") != "Pasaporte" else str(doc_id).strip()
+                doc_limpio = _doc_key(g.get("tipo_doc", "C.C."), doc_id)
                 nom_cli = g.get("nombre_cliente") or f"Cliente {doc_limpio}"
                 est_rad = "Con radicado judicial" if g.get("radicado") != "Sin radicado asignado" else "Sin radicado (pre-judicial / contractual)"
                 etapa_ini = "En trámite judicial" if est_rad == "Con radicado judicial" else "Contractual"
@@ -384,34 +488,38 @@ def render_carga_inteligente_pdfs(
                         "Numero_Radicado": g.get("radicado", "Sin radicado asignado"),
                         "Juzgado_Entidad": g.get("juzgado", ""),
                         "Etapa_Actual": etapa_ini,
-                        "Abogado_Nombre": ABOGADA_DEFAULT["nombre"],
-                        "Abogado_CC": ABOGADA_DEFAULT["cc"],
-                        "Abogado_TP": ABOGADA_DEFAULT["tp"],
-                        "Abogado_Email": ABOGADA_DEFAULT["email"],
+                        "Abogado_Nombre": st.session_state.get("pj_ab_nom") or ABOGADA_DEFAULT["nombre"],
+                        "Abogado_CC": st.session_state.get("pj_ab_cc") or ABOGADA_DEFAULT["cc"],
+                        "Abogado_TP": st.session_state.get("pj_ab_tp") or ABOGADA_DEFAULT["tp"],
+                        "Abogado_Email": st.session_state.get("pj_ab_mail") or ABOGADA_DEFAULT["email"],
                         "Estado_Reporte": "Finalizado y cargado en expediente",
                     })
                     ceds_meta_existentes.add(_solo_digitos(doc_limpio))
 
-                # 3. Carpetas Drive
-                if estructurar_carpetas_fn:
-                    try:
-                        estructurar_carpetas_fn(doc_limpio, nom_cli)
-                    except Exception:
-                        pass
+                # 3. Carpetas Drive (solo si hay al menos un archivo nuevo o se pidio resubir)
+                archs_g = list(zip(g.get("archivos", []), g.get("categorias", [])))
+                archs_pendientes = archs_g if resubir else [
+                    (na, ca) for na, ca in archs_g if (doc_limpio, na) not in paq_existentes
+                ]
+                omitidos += len(archs_g) - len(archs_pendientes)
 
                 fid_paq = ""
-                if obtener_id_subcarpeta_fn:
-                    try:
-                        fid_paq = obtener_id_subcarpeta_fn(doc_limpio, nom_cli, "Paquete_Documental") or ""
-                        if not fid_paq and crear_subcarpeta_fn:
-                            fid_paq = crear_subcarpeta_fn(doc_limpio, nom_cli, "Paquete_Documental") or ""
-                    except Exception:
-                        fid_paq = ""
+                if archs_pendientes:
+                    if estructurar_carpetas_fn:
+                        try:
+                            estructurar_carpetas_fn(doc_limpio, nom_cli)
+                        except Exception:
+                            pass
+                    if obtener_id_subcarpeta_fn:
+                        try:
+                            fid_paq = obtener_id_subcarpeta_fn(doc_limpio, nom_cli, "Paquete_Documental") or ""
+                            if not fid_paq and crear_subcarpeta_fn:
+                                fid_paq = crear_subcarpeta_fn(doc_limpio, nom_cli, "Paquete_Documental") or ""
+                        except Exception:
+                            fid_paq = ""
 
-                # 4. Archivos al paquete documental (sin duplicar mismo archivo en mismo cliente)
-                for nom_arch, cat_arch in zip(g.get("archivos", []), g.get("categorias", [])):
-                    if (doc_limpio, nom_arch) in paq_existentes:
-                        continue
+                # 4. Archivos al paquete documental
+                for nom_arch, cat_arch in archs_pendientes:
                     drive_id = ""
                     if fid_paq and subir_drive_fn and nom_arch in blobs:
                         try:
@@ -433,20 +541,39 @@ def render_carga_inteligente_pdfs(
                     })
                     paq_existentes.add((doc_limpio, nom_arch))
 
-        if nuevos_cli:
-            df_cli_upd = pd.concat([df_cli, pd.DataFrame(nuevos_cli)], ignore_index=True)
-            guardar_tabla_fn(df_cli_upd, "clientes")
-        if nuevos_meta:
-            df_meta_upd = pd.concat([df_meta, pd.DataFrame(nuevos_meta)], ignore_index=True)
-            guardar_tabla_fn(df_meta_upd, "expedientes_meta")
-        if nuevos_paq:
-            df_paq_upd = pd.concat([df_paq, pd.DataFrame(nuevos_paq)], ignore_index=True)
-            guardar_tabla_fn(df_paq_upd, "paquete_documental")
+                # 5. Bloque listo para Reporte Diario
+                bloques_reporte.append(
+                    _construir_bloque_reporte(
+                        nom=nom_cli,
+                        rad=g.get("radicado", "Sin radicado asignado"),
+                        t_proc=g.get("tipo_proceso", TIPOS_PROCESO[0]),
+                        docs_lista=list(dict.fromkeys(g.get("categorias", []))),
+                        est="Finalizado y cargado en expediente",
+                    )
+                )
 
-        st.success(
+        if nuevos_cli:
+            guardar_tabla_fn(pd.concat([df_cli, pd.DataFrame(nuevos_cli)], ignore_index=True), "clientes")
+        if nuevos_meta:
+            guardar_tabla_fn(pd.concat([df_meta, pd.DataFrame(nuevos_meta)], ignore_index=True), "expedientes_meta")
+        if nuevos_paq:
+            guardar_tabla_fn(pd.concat([df_paq, pd.DataFrame(nuevos_paq)], ignore_index=True), "paquete_documental")
+
+        texto_reporte = "\n\n".join(bloques_reporte)
+        st.session_state["ci_ultimo_reporte"] = texto_reporte
+
+        msg = (
             f"Listo: {len(nuevos_cli)} cliente(s) nuevo(s), "
-            f"{len(nuevos_meta)} ficha(s) de metadatos y {len(nuevos_paq)} documento(s) registrados sin duplicados."
+            f"{len(nuevos_meta)} ficha(s) de metadatos y {len(nuevos_paq)} documento(s) subidos."
         )
+        if omitidos > 0:
+            msg += f" ({omitidos} ya estaban en Drive y se omitieron.)"
+        st.success(msg)
+
+    # 3. Reporte Diario directo tras la carga
+    if st.session_state.get("ci_ultimo_reporte"):
+        st.markdown("#### 📋 Reporte Diario listo para copiar (WhatsApp / correo)")
+        st.code(st.session_state["ci_ultimo_reporte"], language="text")
 
 
 def render_paquete_documental_ficha(
@@ -569,14 +696,8 @@ def render_exportador_reporte_diario(df_activos: pd.DataFrame, leer_tabla_fn) ->
         rad = str(mm.iloc[0].get("Numero_Radicado", "Sin radicado judicial")) if not mm.empty else "Sin radicado judicial"
         t_proc = str(mm.iloc[0].get("Tipo_Proceso", "Insolvencia de persona natural no comerciante")) if not mm.empty else "Insolvencia de persona natural no comerciante"
         est = str(mm.iloc[0].get("Estado_Reporte", "En proceso")) if not mm.empty else "En proceso"
-        docs_txt = ", ".join(dd["Categoria"].astype(str).tolist()) if not dd.empty else "Sin documentos cargados"
+        docs_lista = dd["Categoria"].astype(str).tolist() if not dd.empty else []
 
-        bloques.append(
-            f"- Cliente: {nom}\n"
-            f"  Radicado: {rad}\n"
-            f"  Tipo de entregable: {t_proc} ({docs_txt})\n"
-            f"  Estado: {est}"
-        )
+        bloques.append(_construir_bloque_reporte(nom, rad, t_proc, docs_lista, est))
 
-    texto_final = "\n\n".join(bloques)
-    st.code(texto_final, language="text")
+    st.code("\n\n".join(bloques), language="text")

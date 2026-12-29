@@ -1,17 +1,17 @@
 """
-extractor_pdfs.py (v17 con OCR gratis Tesseract + soporte PDF/JPG/JPEG/PNG)
+extractor_pdfs.py (v18: OCR gratis Tesseract + PDF/JPG/JPEG/PNG + exclusion dinamica de abogado por firma)
 1. Si es PDF digital: lectura instantanea con pypdf.
 2. Si es PDF escaneado (ej. CamScanner) o imagen (JPG/PNG): OCR automatico
    en espanol con Tesseract (pypdfium2 + pytesseract + Pillow).
 3. Agrupa automaticamente todos los archivos por documento (C.C., C.E., NIT o Pasaporte)
-   evitando duplicados y excluyendo los datos de la abogada titular.
+   evitando duplicados y excluyendo dinamicamente los datos del abogado / firma activa.
 """
 
 from __future__ import annotations
 
 import io
 import re
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from pypdf import PdfReader
 
@@ -21,6 +21,26 @@ CC_ABOGADA = "52996158"
 
 def _solo_digitos(txt: str) -> str:
     return re.sub(r"\D", "", str(txt or ""))
+
+
+def _normalizar_exclusiones(
+    abogados_cc_excluir: Optional[Iterable[str]] = None,
+    abogados_email_excluir: Optional[Iterable[str]] = None,
+) -> Tuple[Set[str], Set[str]]:
+    """Construye los conjuntos normalizados de cedulas y correos de abogados a ignorar."""
+    ccs: Set[str] = {CC_ABOGADA}
+    emails: Set[str] = {EMAIL_ABOGADA.lower()}
+    if abogados_cc_excluir:
+        for c in abogados_cc_excluir:
+            d = _solo_digitos(c)
+            if len(d) >= 5:
+                ccs.add(d)
+    if abogados_email_excluir:
+        for e in abogados_email_excluir:
+            em = str(e or "").strip().lower()
+            if "@" in em:
+                emails.add(em)
+    return ccs, emails
 
 
 def _ocr_imagen(pil_img) -> str:
@@ -109,8 +129,15 @@ def _detectar_tipo_proceso(texto_norm: str) -> str:
     return "Insolvencia de persona natural no comerciante"
 
 
-def analizar_pdf(nombre_archivo: str, data: bytes) -> Dict[str, Any]:
-    """Analiza un PDF o imagen (JPG/PNG), usando OCR automatico si hace falta."""
+def analizar_pdf(
+    nombre_archivo: str,
+    data: bytes,
+    abogados_cc_excluir: Optional[Iterable[str]] = None,
+    abogados_email_excluir: Optional[Iterable[str]] = None,
+) -> Dict[str, Any]:
+    """Analiza un PDF o imagen (JPG/PNG), usando OCR automatico y excluyendo abogados de la firma activa."""
+    ccs_excluir, emails_excluir = _normalizar_exclusiones(abogados_cc_excluir, abogados_email_excluir)
+
     texto, metodo = _extraer_texto(nombre_archivo, data, max_paginas=3)
     texto_plano = re.sub(r"\s+", " ", texto)
     texto_norm = texto_plano.lower()
@@ -157,14 +184,14 @@ def analizar_pdf(nombre_archivo: str, data: bytes) -> Dict[str, Any]:
             pais_emisor = m_pas.group(2).strip()
             num_doc = m_pas.group(3).strip()
         else:
-            # C.C. o C.E. (ignorando a la abogada)
+            # C.C. o C.E. (ignorando dinamicamente los abogados de la firma activa)
             for m in re.finditer(
                 r"([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ\s]{5,60}?),\s+mayor de edad,\s+identificad[oa] con (cédula de ciudadanía|cédula de extranjería) No\.?\s*([0-9\.]+)",
                 texto_plano,
                 flags=re.IGNORECASE,
             ):
                 cand_doc = _solo_digitos(m.group(3))
-                if cand_doc == CC_ABOGADA:
+                if cand_doc in ccs_excluir:
                     continue
                 nombre_cliente = m.group(1).strip().title()
                 tipo_doc = "C.E." if "extranjer" in m.group(2).lower() else "C.C."
@@ -173,17 +200,21 @@ def analizar_pdf(nombre_archivo: str, data: bytes) -> Dict[str, Any]:
 
             # Fallback OCR para escaneos (ej. poder firmado con solo "C.C. No. ...")
             if not num_doc:
-                for m_cc in re.finditer(r"(?:C\.?C\.?|cédula(?:\s+de\s+ciudadanía)?)\s*(?:No\.?|N°|#)?\s*([0-9][0-9\.\s]{6,13}[0-9])", texto_plano, flags=re.IGNORECASE):
+                for m_cc in re.finditer(
+                    r"(?:C\.?C\.?|cédula(?:\s+de\s+ciudadanía)?)\s*(?:No\.?|N°|#)?\s*([0-9][0-9\.\s]{6,13}[0-9])",
+                    texto_plano,
+                    flags=re.IGNORECASE,
+                ):
                     cand = _solo_digitos(m_cc.group(1))
-                    if len(cand) >= 7 and cand != CC_ABOGADA:
+                    if len(cand) >= 7 and cand not in ccs_excluir:
                         num_doc = cand
                         break
 
-    # 2. Correos (excluye el de la abogada)
+    # 2. Correos (excluye dinamicamente los de los abogados de la firma activa)
     emails = [
         e.strip(".,;:")
         for e in re.findall(r"[\w\.\+\-]+@[\w\-]+\.[\w\.\-]+", texto_plano)
-        if e.strip(".,;:").lower() != EMAIL_ABOGADA
+        if e.strip(".,;:").lower() not in emails_excluir
     ]
     emails_unicos = list(dict.fromkeys(emails))
     email_principal = emails_unicos[0] if emails_unicos else ""
@@ -192,7 +223,8 @@ def analizar_pdf(nombre_archivo: str, data: bytes) -> Dict[str, Any]:
     # 3. Telefono
     m_tel = re.search(r"(\+?\d[\d\s\(\)\-]{8,18}\d)", texto_plano)
     telefono = m_tel.group(1).strip() if m_tel else ""
-    if _solo_digitos(telefono) in (num_doc, CC_ABOGADA):
+    tel_dig = _solo_digitos(telefono)
+    if tel_dig == num_doc or tel_dig in ccs_excluir:
         telefono = ""
 
     # 4. Radicado
