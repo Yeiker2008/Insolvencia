@@ -9,3 +9,6 @@ google-api-python-client
 requests
 cloudscraper
 pypdf
+pypdfium2
+pytesseract
+Pillow

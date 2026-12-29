@@ -1,21 +1,26 @@
 """
-paquete_juridico.py
-Ampliacion retrocompatible de Insolvencia OS para soportar:
-1. Clientes Persona Natural (C.C., C.E., Pasaporte con pais y fechas) y Persona Juridica (NIT + Rep. Legal)
-2. 5 categorias de proceso (Insolvencia PNNC, Cartera B2B, Cuota alimentaria, Divorcio/Cesacion, Notarial/Registral)
-3. Campos clave por expediente (pre-judicial o con radicado judicial, juzgado/entidad, etapa, abogado, estado reporte)
-4. Paquete Documental y Contratos por expediente con checklist visual (Contrato / Pacto Arbitral / Poder / Soportes)
+paquete_juridico.py (v17)
+Ampliacion retrocompatible de Insolvencia OS:
+1. Clientes Persona Natural (C.C., C.E., Pasaporte) y Persona Juridica (NIT + Rep. Legal)
+2. 5 categorias de proceso y campos clave compactos (sin saturar el formulario)
+3. Paquete Documental y Contratos por expediente con checklist visual
+4. Carga inteligente por lotes (PDF, JPG, JPEG, PNG) con OCR automatico en espanol
+   (Tesseract) y deduplicacion automatica por documento
 5. Exportador de resumen para el Reporte Diario Operativo
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import io
+import re
 import uuid
-from typing import Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import pandas as pd
 import streamlit as st
+
+from extractor_pdfs import agrupar_por_expediente, analizar_pdf
 
 COLS_META = [
     "Cedula",
@@ -85,13 +90,17 @@ CATEGORIAS_DOC = [
 
 ESTADOS_FIRMA = ["Borrador", "Pendiente de firma", "Firmado"]
 
-# Datos base de la abogada titular (editable en cada expediente)
+# Datos base de la abogada titular (editable en cada expediente dentro del expander)
 ABOGADA_DEFAULT = {
     "nombre": "Claudia Patricia Díaz Moreno",
     "cc": "52.996.158",
     "tp": "396.523",
     "email": "claudiaz.abogada@gmail.com",
 }
+
+
+def _solo_digitos(txt: Any) -> str:
+    return re.sub(r"\D", "", str(txt or ""))
 
 
 def leer_meta_seguro(leer_tabla_fn) -> pd.DataFrame:
@@ -109,8 +118,8 @@ def leer_paquete_seguro(leer_tabla_fn) -> pd.DataFrame:
 
 
 def render_campos_persona_y_proceso() -> Dict[str, str]:
-    """Renderiza los campos extendidos (Persona Natural/Juridica + Proceso + Campos clave) en Nuevo."""
-    st.markdown("#### Clasificación del cliente y tipo de proceso")
+    """Formulario compacto: solo muestra los campos que aplican al tipo de cliente y etapa."""
+    st.markdown("#### Clasificación del cliente y proceso")
     c_tp, c_proc = st.columns([1.2, 2.2])
     with c_tp:
         tipo_persona = st.radio(
@@ -122,49 +131,49 @@ def render_campos_persona_y_proceso() -> Dict[str, str]:
     with c_proc:
         tipo_proceso = st.selectbox("Categoría del proceso", TIPOS_PROCESO, key="pj_tipo_proceso")
 
-    subcategoria = st.text_input(
-        "Subcategoría / trámite conexo (opcional)",
-        placeholder="Ej: Conciliación de alimentos, corrección registro civil, liquidación sociedad conyugal",
-        key="pj_subcat",
-    )
-
     pais_emisor = "Colombia"
     f_exp = ""
     f_ven = ""
     rep_nom = ""
     rep_doc = ""
+    mail_sec = ""
 
     if tipo_persona == "Persona Natural":
-        d1, d2, d3 = st.columns([1, 1, 1])
+        d1, d2 = st.columns([1, 1.6])
         with d1:
             tipo_doc = st.selectbox("Tipo de documento", ["C.C.", "C.E.", "Pasaporte"], key="pj_tdoc")
         with d2:
-            pais_emisor = st.text_input("País emisor", value="Colombia", key="pj_pais")
-        with d3:
-            mail_sec = st.text_input("Correo secundario (opcional)", key="pj_mail_sec")
+            if tipo_doc in ("C.E.", "Pasaporte"):
+                pais_emisor = st.text_input("País emisor", value="Estados Unidos" if tipo_doc == "Pasaporte" else "Colombia", key="pj_pais")
+            else:
+                mail_sec = st.text_input("Correo secundario (opcional)", key="pj_mail_sec")
         if tipo_doc == "Pasaporte":
-            p1, p2 = st.columns(2)
+            p1, p2, p3 = st.columns(3)
             with p1:
-                f_exp = str(st.date_input("Fecha de expedición (pasaporte)", value=dt.date(2019, 12, 10), key="pj_fexp"))
+                f_exp = str(st.date_input("Expedición pasaporte", value=dt.date(2019, 12, 10), key="pj_fexp"))
             with p2:
-                f_ven = str(st.date_input("Fecha de vencimiento (pasaporte)", value=dt.date(2029, 12, 9), key="pj_fven"))
+                f_ven = str(st.date_input("Vencimiento pasaporte", value=dt.date(2029, 12, 9), key="pj_fven"))
+            with p3:
+                mail_sec = st.text_input("Correo secundario (opcional)", key="pj_mail_sec_pas")
     else:
         tipo_doc = "NIT"
         j1, j2, j3 = st.columns(3)
         with j1:
-            rep_nom = st.text_input("Representante legal (nombre)", key="pj_rep_nom")
+            rep_nom = st.text_input("Representante legal", key="pj_rep_nom")
         with j2:
-            rep_doc = st.text_input("Documento representante legal", key="pj_rep_doc")
+            rep_doc = st.text_input("Cédula rep. legal", key="pj_rep_doc")
         with j3:
             mail_sec = st.text_input("Correo secundario (opcional)", key="pj_mail_sec_pj")
 
-    dir1, dir2 = st.columns(2)
+    dir1, dir2, dir3 = st.columns([1.4, 1, 1.2])
     with dir1:
-        direccion = st.text_input("Dirección / domicilio", key="pj_dir")
+        direccion = st.text_input("Dirección / domicilio (opcional)", key="pj_dir")
     with dir2:
-        ciudad = st.text_input("Ciudad / departamento", key="pj_ciudad")
+        ciudad = st.text_input("Ciudad / depto (opcional)", key="pj_ciudad")
+    with dir3:
+        subcategoria = st.text_input("Trámite conexo (opcional)", placeholder="Ej: alimentos, divorcio", key="pj_subcat")
 
-    st.markdown("#### Estado procesal y abogado responsable")
+    st.markdown("#### Estado procesal")
     e1, e2, e3 = st.columns(3)
     with e1:
         estado_rad = st.selectbox(
@@ -173,25 +182,29 @@ def render_campos_persona_y_proceso() -> Dict[str, str]:
             key="pj_est_rad",
         )
     with e2:
-        num_rad = st.text_input("Número de radicado (si ya existe)", placeholder="Sin radicado asignado", key="pj_num_rad")
-    with e3:
         etapa = st.selectbox("Etapa actual", ETAPAS_EXP, index=0, key="pj_etapa")
-
-    f1, f2 = st.columns(2)
-    with f1:
-        juzgado = st.text_input("Juzgado / notaría / entidad (opcional)", key="pj_juzgado")
-    with f2:
+    with e3:
         est_rep = st.selectbox("Estado reporte operativo", ESTADOS_REPORTE, index=0, key="pj_est_rep")
 
-    a1, a2, a3, a4 = st.columns([1.6, 1, 0.9, 1.5])
-    with a1:
-        ab_nom = st.text_input("Abogado responsable", value=ABOGADA_DEFAULT["nombre"], key="pj_ab_nom")
-    with a2:
-        ab_cc = st.text_input("Cédula abogado", value=ABOGADA_DEFAULT["cc"], key="pj_ab_cc")
-    with a3:
-        ab_tp = st.text_input("T.P.", value=ABOGADA_DEFAULT["tp"], key="pj_ab_tp")
-    with a4:
-        ab_mail = st.text_input("Correo abogado", value=ABOGADA_DEFAULT["email"], key="pj_ab_mail")
+    num_rad = ""
+    juzgado = ""
+    if estado_rad == "Con radicado judicial":
+        r1, r2 = st.columns(2)
+        with r1:
+            num_rad = st.text_input("Número de radicado", placeholder="Ej: 2025-019 o 23 dígitos", key="pj_num_rad")
+        with r2:
+            juzgado = st.text_input("Juzgado / entidad", key="pj_juzgado")
+
+    with st.expander(f"Abogado responsable: {ABOGADA_DEFAULT['nombre']} (clic para cambiar)", expanded=False):
+        a1, a2, a3, a4 = st.columns([1.6, 1, 0.9, 1.5])
+        with a1:
+            ab_nom = st.text_input("Nombre", value=ABOGADA_DEFAULT["nombre"], key="pj_ab_nom")
+        with a2:
+            ab_cc = st.text_input("Cédula", value=ABOGADA_DEFAULT["cc"], key="pj_ab_cc")
+        with a3:
+            ab_tp = st.text_input("T.P.", value=ABOGADA_DEFAULT["tp"], key="pj_ab_tp")
+        with a4:
+            ab_mail = st.text_input("Correo", value=ABOGADA_DEFAULT["email"], key="pj_ab_mail")
 
     return {
         "Tipo_Persona": tipo_persona,
@@ -216,6 +229,224 @@ def render_campos_persona_y_proceso() -> Dict[str, str]:
         "Abogado_Email": ab_mail.strip(),
         "Estado_Reporte": est_rep,
     }
+
+
+def _crear_archivo_en_memoria(nombre: str, data: bytes):
+    """Envuelve bytes en un objeto BytesIO con atributo .name para subir a Drive."""
+    buf = io.BytesIO(data)
+    buf.name = nombre
+    return buf
+
+
+def render_carga_inteligente_pdfs(
+    df_cli: pd.DataFrame,
+    leer_tabla_fn,
+    guardar_tabla_fn,
+    estructurar_carpetas_fn: Optional[Callable] = None,
+    obtener_id_subcarpeta_fn: Optional[Callable] = None,
+    subir_drive_fn: Optional[Callable] = None,
+    crear_subcarpeta_fn: Optional[Callable] = None,
+) -> None:
+    """Sube varios PDFs o fotos escaneadas (JPG/JPEG/PNG), aplica OCR si hace falta y agrupa sin duplicar."""
+    st.markdown("#### Carga inteligente por lotes (PDFs y fotos escaneadas)")
+    st.caption(
+        "Sube contratos, anexos, poderes o fotos de CamScanner (`PDF`, `JPG`, `PNG`). "
+        "El sistema lee texto digital al instante o aplica OCR en español si viene escaneado, "
+        "agrupa varios archivos del mismo cliente por su documento y evita duplicados."
+    )
+
+    archivos = st.file_uploader(
+        "Arrastra o selecciona tus archivos",
+        type=["pdf", "jpg", "jpeg", "png"],
+        accept_multiple_files=True,
+        key="ci_uploader_lote",
+    )
+    if not archivos:
+        return
+
+    with st.spinner("Leyendo documentos (digital / OCR automático)..."):
+        blobs: Dict[str, bytes] = {}
+        resultados: List[Dict[str, Any]] = []
+        for f in archivos:
+            data = f.getvalue()
+            blobs[f.name] = data
+            resultados.append(analizar_pdf(f.name, data))
+
+    grupos = agrupar_por_expediente(resultados)
+    identificados = [g for g in grupos if not g.get("sin_texto")]
+    sin_leer = [g for g in grupos if g.get("sin_texto")]
+
+    cant_ocr = sum(1 for r in resultados if r.get("metodo_lectura") == "OCR")
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Archivos leídos", len(resultados))
+    m2.metric("Expedientes únicos", len(identificados))
+    m3.metric("Leídos con OCR", cant_ocr)
+    m4.metric("Sin identificar", len(sin_leer))
+
+    if identificados:
+        filas_prev = []
+        for g in identificados:
+            metodos_unicos = ", ".join(dict.fromkeys(g.get("metodos", ["Digital"])))
+            filas_prev.append({
+                "Lectura": metodos_unicos,
+                "Cliente": g.get("nombre_cliente") or "(sin nombre)",
+                "Documento": f"{g.get('tipo_doc', 'C.C.')} {g.get('documento', '')}",
+                "Proceso": g.get("tipo_proceso", ""),
+                "Radicado": g.get("radicado", "Sin radicado asignado"),
+                "Archivos": f"{len(g.get('archivos', []))} ({', '.join(g.get('categorias', []))})",
+            })
+        st.dataframe(pd.DataFrame(filas_prev), use_container_width=True, hide_index=True)
+
+    # Desplegable DINAMICO solo si hubo archivos ilegibles (no fija ningun cliente)
+    asignaciones_manuales: Dict[str, str] = {}
+    if sin_leer:
+        st.warning(
+            f"{len(sin_leer)} archivo(s) no dejaron leer el número de documento ni con OCR. "
+            "Puedes asignarlo a uno de los expedientes detectados en este lote u omitirlo."
+        )
+        opciones_dinamicas = ["Omitir por ahora"] + [
+            f"{g['documento']} — {g.get('nombre_cliente') or g['documento']}" for g in identificados
+        ]
+        for idx, s in enumerate(sin_leer):
+            eleccion = st.selectbox(
+                f"Asignar `{s['nombre_archivo']}` ({s.get('categoria_doc', 'Otros soportes / anexos')})",
+                opciones_dinamicas,
+                key=f"ci_asig_{idx}_{s['nombre_archivo']}",
+            )
+            if eleccion != "Omitir por ahora":
+                asignaciones_manuales[s["nombre_archivo"]] = eleccion.split(" — ", 1)[0].strip()
+
+    if not identificados:
+        st.info("No se pudo extraer ningún documento de identificación válido de los archivos subidos.")
+        return
+
+    if st.button("Registrar expedientes y subir soportes", type="primary", key="ci_btn_registrar"):
+        df_meta = leer_meta_seguro(leer_tabla_fn)
+        df_paq = leer_paquete_seguro(leer_tabla_fn)
+
+        ceds_existentes = set(_solo_digitos(c) for c in df_cli.get("Cedula", pd.Series(dtype=str)).tolist())
+        ceds_meta_existentes = set(_solo_digitos(c) for c in df_meta.get("Cedula", pd.Series(dtype=str)).tolist())
+        paq_existentes = set(
+            (str(r.get("Cedula", "")).strip(), str(r.get("Nombre_Archivo", "")).strip())
+            for _, r in df_paq.iterrows()
+        ) if not df_paq.empty else set()
+
+        nuevos_cli = []
+        nuevos_meta = []
+        nuevos_paq = []
+        hoy = str(dt.date.today())
+
+        # Reagrupar incorporando asignaciones manuales de archivos sin lectura
+        mapa_grupos = {g["documento"]: dict(g) for g in identificados}
+        for s in sin_leer:
+            dest = asignaciones_manuales.get(s["nombre_archivo"])
+            if dest and dest in mapa_grupos:
+                mapa_grupos[dest]["archivos"] = list(mapa_grupos[dest]["archivos"]) + [s["nombre_archivo"]]
+                mapa_grupos[dest]["categorias"] = list(mapa_grupos[dest]["categorias"]) + [s["categoria_doc"]]
+
+        with st.spinner("Guardando expedientes y subiendo archivos a Drive..."):
+            for doc_id, g in mapa_grupos.items():
+                doc_limpio = _solo_digitos(doc_id) if g.get("tipo_doc") != "Pasaporte" else str(doc_id).strip()
+                nom_cli = g.get("nombre_cliente") or f"Cliente {doc_limpio}"
+                est_rad = "Con radicado judicial" if g.get("radicado") != "Sin radicado asignado" else "Sin radicado (pre-judicial / contractual)"
+                etapa_ini = "En trámite judicial" if est_rad == "Con radicado judicial" else "Contractual"
+
+                # 1. Cliente base (solo si no existe)
+                if _solo_digitos(doc_limpio) not in ceds_existentes:
+                    fila_cli = {col: "" for col in df_cli.columns} if not df_cli.empty else {}
+                    fila_cli.update({
+                        "Cedula": doc_limpio,
+                        "Nombre": nom_cli,
+                        "Email": g.get("email_principal", ""),
+                        "Telefono": g.get("telefono", ""),
+                        "Estado": "Activo",
+                    })
+                    nuevos_cli.append(fila_cli)
+                    ceds_existentes.add(_solo_digitos(doc_limpio))
+
+                # 2. Metadatos extendidos (solo si no existen)
+                if _solo_digitos(doc_limpio) not in ceds_meta_existentes:
+                    nuevos_meta.append({
+                        "Cedula": doc_limpio,
+                        "Tipo_Persona": g.get("tipo_persona", "Persona Natural"),
+                        "Tipo_Doc": g.get("tipo_doc", "C.C."),
+                        "Pais_Emisor": g.get("pais_emisor", "Colombia"),
+                        "F_Expedicion": "",
+                        "F_Vencimiento": "",
+                        "Direccion": "",
+                        "Ciudad_Depto": "",
+                        "Email_Secundario": g.get("email_secundario", ""),
+                        "Rep_Legal_Nombre": g.get("rep_legal_nombre", ""),
+                        "Rep_Legal_Doc": g.get("rep_legal_doc", ""),
+                        "Tipo_Proceso": g.get("tipo_proceso", TIPOS_PROCESO[0]),
+                        "Subcategoria": "",
+                        "Estado_Radicacion": est_rad,
+                        "Numero_Radicado": g.get("radicado", "Sin radicado asignado"),
+                        "Juzgado_Entidad": g.get("juzgado", ""),
+                        "Etapa_Actual": etapa_ini,
+                        "Abogado_Nombre": ABOGADA_DEFAULT["nombre"],
+                        "Abogado_CC": ABOGADA_DEFAULT["cc"],
+                        "Abogado_TP": ABOGADA_DEFAULT["tp"],
+                        "Abogado_Email": ABOGADA_DEFAULT["email"],
+                        "Estado_Reporte": "Finalizado y cargado en expediente",
+                    })
+                    ceds_meta_existentes.add(_solo_digitos(doc_limpio))
+
+                # 3. Carpetas Drive
+                if estructurar_carpetas_fn:
+                    try:
+                        estructurar_carpetas_fn(doc_limpio, nom_cli)
+                    except Exception:
+                        pass
+
+                fid_paq = ""
+                if obtener_id_subcarpeta_fn:
+                    try:
+                        fid_paq = obtener_id_subcarpeta_fn(doc_limpio, nom_cli, "Paquete_Documental") or ""
+                        if not fid_paq and crear_subcarpeta_fn:
+                            fid_paq = crear_subcarpeta_fn(doc_limpio, nom_cli, "Paquete_Documental") or ""
+                    except Exception:
+                        fid_paq = ""
+
+                # 4. Archivos al paquete documental (sin duplicar mismo archivo en mismo cliente)
+                for nom_arch, cat_arch in zip(g.get("archivos", []), g.get("categorias", [])):
+                    if (doc_limpio, nom_arch) in paq_existentes:
+                        continue
+                    drive_id = ""
+                    if fid_paq and subir_drive_fn and nom_arch in blobs:
+                        try:
+                            archivo_mem = _crear_archivo_en_memoria(nom_arch, blobs[nom_arch])
+                            if subir_drive_fn(archivo_mem, f"{cat_arch[:15]}_{nom_arch}", fid_paq):
+                                drive_id = fid_paq
+                        except Exception:
+                            pass
+                    nuevos_paq.append({
+                        "ID": str(uuid.uuid4())[:8],
+                        "Cedula": doc_limpio,
+                        "Categoria": cat_arch,
+                        "Subtipo": "Carga inteligente",
+                        "Estado_Firma": "Firmado",
+                        "Fecha_Firma": hoy,
+                        "Drive_File_ID": drive_id,
+                        "Nombre_Archivo": nom_arch,
+                        "Notas": "",
+                    })
+                    paq_existentes.add((doc_limpio, nom_arch))
+
+        if nuevos_cli:
+            df_cli_upd = pd.concat([df_cli, pd.DataFrame(nuevos_cli)], ignore_index=True)
+            guardar_tabla_fn(df_cli_upd, "clientes")
+        if nuevos_meta:
+            df_meta_upd = pd.concat([df_meta, pd.DataFrame(nuevos_meta)], ignore_index=True)
+            guardar_tabla_fn(df_meta_upd, "expedientes_meta")
+        if nuevos_paq:
+            df_paq_upd = pd.concat([df_paq, pd.DataFrame(nuevos_paq)], ignore_index=True)
+            guardar_tabla_fn(df_paq_upd, "paquete_documental")
+
+        st.success(
+            f"Listo: {len(nuevos_cli)} cliente(s) nuevo(s), "
+            f"{len(nuevos_meta)} ficha(s) de metadatos y {len(nuevos_paq)} documento(s) registrados sin duplicados."
+        )
 
 
 def render_paquete_documental_ficha(
@@ -247,7 +478,6 @@ def render_paquete_documental_ficha(
         elif str(m0.get("Tipo_Doc", "")) == "Pasaporte":
             st.caption(f"Extranjero · Pasaporte ({m0.get('Pais_Emisor', '')}) · Vigencia: {m0.get('F_Expedicion', '')} → {m0.get('F_Vencimiento', '')}")
 
-    # Checklist visual obligatorio
     cats_presentes = set(docs_cli["Categoria"].astype(str).tolist()) if not docs_cli.empty else set()
     c1, c2, c3 = st.columns(3)
     c1.markdown(f"**Contrato principal:** {'✔ Cargado' if 'Contrato principal' in cats_presentes else '✘ Pendiente'}")
@@ -312,7 +542,6 @@ def render_exportador_reporte_diario(df_activos: pd.DataFrame, leer_tabla_fn) ->
         st.info("No hay expedientes activos.")
         return
 
-    # Filtro por tipo de proceso
     tipos_disp = ["Todos"] + sorted(set(df_meta["Tipo_Proceso"].astype(str).tolist())) if not df_meta.empty else ["Todos"]
     filtro_tipo = st.selectbox("Filtrar por tipo de proceso", tipos_disp, key="exp_filtro_tipo")
 

@@ -1494,7 +1494,7 @@ elif st.session_state.pagina_actual == 'Nuevo':
     mostrar_barra_cupo(len(df_activos), 'procesos')
     st.markdown("<h1>Gestión de Expedientes</h1>", unsafe_allow_html=True)
     
-    tab_auto, tab_nuevo, tab_editar = st.tabs(["🤖 Carga inteligente (PDFs)", "➕ Apertura Manual", "✏️ Modificar Existente"])
+    tab_auto, tab_nuevo, tab_editar = st.tabs(["🤖 Carga inteligente (PDFs / Fotos)", "➕ Apertura Manual", "✏️ Modificar Existente"])
     with tab_auto:
         render_carga_inteligente_pdfs(
             df_cli,
