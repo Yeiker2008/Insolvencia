@@ -27,6 +27,7 @@ from nuevos_modulos import (
     render_resultado_cpnu_cards,
 )
 from rama_judicial import revisar_radicado_completo, limpiar_radicado
+from paquete_juridico import render_campos_persona_y_proceso, render_paquete_documental_ficha, render_exportador_reporte_diario, leer_meta_seguro, COLS_META
 from planes_guard import mostrar_barra_cupo, puede_crear_proceso, render_bloqueo_plan
 from herramientas_pro import render_carga_masiva, render_prelacion_ley1564, render_alerta_inactividad
 from portal_entrada import (
@@ -1515,6 +1516,7 @@ elif st.session_state.pagina_actual == 'Nuevo':
             
             datos_yr = render_campos_ya_radicado() if tipo_ingreso_exp == "ya_radicado" else None
 
+            datos_pj = render_campos_persona_y_proceso()
             if st.form_submit_button("CREAR BÓVEDA Y REGISTRAR EN NUBE"):
                 if not cc or not nom: st.error("Cédula y Nombre son obligatorios.")
                 elif str(cc) in df_cli["Cedula"].astype(str).values: st.error("Sujeto ya existe en la base de datos.")
@@ -1537,6 +1539,12 @@ elif st.session_state.pagina_actual == 'Nuevo':
                         }])
                         guardar_tabla(pd.concat([df_act, nueva_act], ignore_index=True), "actuaciones")
 
+                    try:
+                        df_meta_prev = leer_meta_seguro(leer_tabla)
+                        fila_meta = {"Cedula": str(cc), **datos_pj}
+                        guardar_tabla(pd.concat([df_meta_prev, pd.DataFrame([fila_meta])], ignore_index=True), "expedientes_meta")
+                    except Exception:
+                        pass
                     estructurar_carpetas(str(cc), nom)
                     st.success("Expediente creado, financiero configurado y sincronizado en Google Sheets.")
                     st.rerun()
@@ -2171,7 +2179,7 @@ elif st.session_state.pagina_actual == 'Ficha':
         ven_f = df_ven[(df_ven["Cedula"].astype(str) == cc_f) & (df_ven["Estado"].astype(str) == "Activo")] if not df_ven.empty else df_ven
         deuda_reg = sum(limpiar_num(v) for v in acr_f["Cuantia"]) if not acr_f.empty else 0
 
-        nombres_tabs = ["Resumen", "Acreedores", "Actuaciones", "Agenda"] + (["Finanzas"] if es_jefa() else []) + ["Correspondencia (.xlsm)", "Desprendibles"]
+        nombres_tabs = ["Resumen", "Acreedores", "Actuaciones", "Agenda"] + (["Finanzas"] if es_jefa() else []) + ["Paquete Documental", "Correspondencia (.xlsm)", "Desprendibles"]
         tabs_f = st.tabs(nombres_tabs)
         with tabs_f[0]:
             m1, m2, m3, m4 = st.columns(4)
@@ -2218,6 +2226,17 @@ elif st.session_state.pagina_actual == 'Ficha':
                     st.progress(min(abo / hon, 1.0) if hon > 0 else 0.0, text=f"{(abo / hon * 100) if hon > 0 else 0:.0f}% recaudado")
 
 # --- NUEVO: SIMULADOR DE PROPUESTA DE PAGO ---
+        with tabs_f[-3]:
+            render_paquete_documental_ficha(
+                cc_f,
+                nom_f,
+                leer_tabla,
+                guardar_tabla,
+                obtener_id_subcarpeta_fn=obtener_id_subcarpeta_drive,
+                subir_drive_fn=subir_archivo_directo_drive,
+                crear_subcarpeta_fn=crear_subcarpeta_cliente_drive,
+                descargar_drive_fn=descargar_archivo_drive,
+            )
         with tabs_f[-2]:
             render_modulo_correspondencia(
                 cc_f,
@@ -2331,6 +2350,8 @@ elif st.session_state.pagina_actual == 'Simulador':
 
 # --- NUEVO: REPORTES ---
 elif st.session_state.pagina_actual == 'Reportes':
+    with st.expander('📋 Exportar resumen para Reporte Diario Operativo', expanded=False):
+        render_exportador_reporte_diario(df_activos, leer_tabla)
     with st.expander('⚡ Herramientas Pro (Carga masiva · Prelación Ley 1564 · Casos inactivos)', expanded=False):
         hp1, hp2, hp3 = st.tabs(['Carga masiva', 'Prelación Ley 1564', 'Inactivos (+30 días)'])
         with hp1: render_carga_masiva(df_act, guardar_tabla)
