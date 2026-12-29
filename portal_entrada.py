@@ -739,10 +739,8 @@ def render_portal_publico(
     enviar_email_fn: Callable,
 ) -> None:
     aplicar_tema_walaw()
-    if "vista_publica" not in st.session_state:
-        st.session_state["vista_publica"] = "inicio"
-
-    _render_navbar()
+    st.session_state["vista_publica"] = "login"
+    st.markdown("<div style='text-align:center;margin:10px 0 6px;'><a href='https://yeiker2008.github.io/insolvencia-web/' style='color:#52525B;text-decoration:none;font-size:13px;font-weight:500;'>← Volver a la página principal de Insolvencia OS</a></div>", unsafe_allow_html=True)
 
     if st.session_state.get("timeout_msg"):
         st.warning(st.session_state.pop("timeout_msg"))

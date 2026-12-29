@@ -27,6 +27,8 @@ from nuevos_modulos import (
     render_resultado_cpnu_cards,
 )
 from rama_judicial import revisar_radicado_completo, limpiar_radicado
+from planes_guard import mostrar_barra_cupo, puede_crear_proceso, render_bloqueo_plan
+from herramientas_pro import render_carga_masiva, render_prelacion_ley1564, render_alerta_inactividad
 from portal_entrada import (
     render_portal_publico,
     restaurar_o_expirar_sesion,
@@ -1488,6 +1490,7 @@ if st.session_state.pagina_actual == 'Dashboard':
 
 # --- 2. APERTURA Y EDICIÓN ---
 elif st.session_state.pagina_actual == 'Nuevo':
+    mostrar_barra_cupo(len(df_activos), 'procesos')
     st.markdown("<h1>Gestión de Expedientes</h1>", unsafe_allow_html=True)
     
     tab_nuevo, tab_editar = st.tabs(["➕ Apertura de Nuevo Caso", "✏️ Modificar Expediente Existente"])
@@ -2328,6 +2331,11 @@ elif st.session_state.pagina_actual == 'Simulador':
 
 # --- NUEVO: REPORTES ---
 elif st.session_state.pagina_actual == 'Reportes':
+    with st.expander('⚡ Herramientas Pro (Carga masiva · Prelación Ley 1564 · Casos inactivos)', expanded=False):
+        hp1, hp2, hp3 = st.tabs(['Carga masiva', 'Prelación Ley 1564', 'Inactivos (+30 días)'])
+        with hp1: render_carga_masiva(df_act, guardar_tabla)
+        with hp2: render_prelacion_ley1564()
+        with hp3: render_alerta_inactividad(df_cli, df_act)
     st.markdown("<h1>Reportes y analítica</h1><p class='page-sub'>Una mirada rápida al estado del despacho.</p>", unsafe_allow_html=True)
     if df_activos.empty:
         st.info("Aún no hay datos suficientes para generar reportes.")

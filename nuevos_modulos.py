@@ -9,6 +9,8 @@ Modulos integrados con Google Drive para tu app.py:
 
 from __future__ import annotations
 
+from planes_guard import tiene_funcion, render_bloqueo_plan
+
 import datetime as dt
 import io
 import math
@@ -445,6 +447,10 @@ def render_modulo_desprendibles(
     descargar_drive_fn: Optional[Callable] = None,
     crear_subcarpeta_fn: Optional[Callable] = None,
 ) -> None:
+    if not tiene_funcion("desprendibles"):
+        render_bloqueo_plan("Control de Desprendibles FF.MM.", "Profesional")
+        return
+
     hoy = dt.date.today()
     fecha_est = FECHAS_PAGO_ACTIVOS_2026.get(hoy.month, "24 al 26 del mes")
 
