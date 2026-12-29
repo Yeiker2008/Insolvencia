@@ -27,7 +27,7 @@ from nuevos_modulos import (
     render_resultado_cpnu_cards,
 )
 from rama_judicial import revisar_radicado_completo, limpiar_radicado
-from paquete_juridico import render_campos_persona_y_proceso, render_paquete_documental_ficha, render_exportador_reporte_diario, leer_meta_seguro, COLS_META
+from paquete_juridico import render_campos_persona_y_proceso, render_paquete_documental_ficha, render_exportador_reporte_diario, leer_meta_seguro, COLS_META, render_carga_inteligente_pdfs
 from planes_guard import mostrar_barra_cupo, puede_crear_proceso, render_bloqueo_plan
 from herramientas_pro import render_carga_masiva, render_prelacion_ley1564, render_alerta_inactividad
 from portal_entrada import (
