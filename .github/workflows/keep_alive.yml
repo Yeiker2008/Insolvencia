@@ -2,17 +2,42 @@ name: Keep Alive Streamlit Cloud
 
 on:
   schedule:
-    # Hace ping cada 4 horas para mantener despierta la app
     - cron: "0 */4 * * *"
   workflow_dispatch:
 
 jobs:
-  ping:
+  wake:
     runs-on: ubuntu-latest
     steps:
-      - name: Despertar insolvediaz.streamlit.app
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Instalar Playwright y Chromium
         run: |
-          echo "Pinging health endpoint..."
-          curl -sS -o /dev/null -w "health HTTP %{http_code}\n" "https://insolvediaz.streamlit.app/_stcore/health" || true
-          echo "Pinging homepage..."
-          curl -sS -L -o /dev/null -w "home HTTP %{http_code}\n" "https://insolvediaz.streamlit.app/" || true
+          pip install playwright
+          playwright install chromium --with-deps
+
+      - name: Abrir app como navegador real
+        run: |
+          python - << 'PY'
+          from playwright.sync_api import sync_playwright
+
+          URL = "https://insolvediaz.streamlit.app"
+          with sync_playwright() as p:
+              browser = p.chromium.launch(headless=True)
+              page = browser.new_page()
+              page.goto(URL, timeout=60000, wait_until="domcontentloaded")
+              page.wait_for_timeout(8000)
+
+              # Si la app estaba dormida, pulsa el boton de despertar
+              btn = page.get_by_role("button", name="Yes, get this app back up!")
+              if btn.count() > 0:
+                  print("App dormida detectada — despertandola...")
+                  btn.first.click()
+                  page.wait_for_timeout(25000)
+
+              print("Titulo cargado:", page.title())
+              browser.close()
+          PY
