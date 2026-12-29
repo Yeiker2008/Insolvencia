@@ -1,0 +1,199 @@
+"""
+extractor_pdfs.py
+Extractor inteligente por lotes de PDFs juridicos colombianos (pypdf + regex).
+Agrupa automaticamente contratos, anexos de pacto arbitral, poderes y soportes
+por cliente, ignorando los datos de la abogada titular (Claudia Patricia Diaz Moreno).
+"""
+
+from __future__ import annotations
+
+import io
+import re
+from typing import Any, Dict, List
+
+from pypdf import PdfReader
+
+EMAIL_ABOGADA = "claudiaz.abogada@gmail.com"
+CC_ABOGADA = "52996158"
+
+
+def _solo_digitos(txt: str) -> str:
+    return re.sub(r"\D", "", str(txt or ""))
+
+
+def _extraer_texto_pdf(data: bytes, max_paginas: int = 2) -> str:
+    try:
+        reader = PdfReader(io.BytesIO(data))
+        partes = []
+        for page in reader.pages[:max_paginas]:
+            partes.append(page.extract_text() or "")
+        return "\n".join(partes)
+    except Exception:
+        return ""
+
+
+def _detectar_categoria_doc(nombre_archivo: str, texto_norm: str) -> str:
+    nom = nombre_archivo.lower()
+    if "pacto arbitral" in nom or "anexo separado" in nom or "pacto arbitral" in texto_norm[:400]:
+        return "Anexo pacto arbitral ejecutivo"
+    if "contrato marco" in nom or "contrato de mandato" in nom or "contrato" in nom:
+        return "Contrato principal"
+    if "poder" in nom or "camscanner" in nom or "poder especial" in texto_norm:
+        return "Poder judicial"
+    return "Otros soportes / anexos"
+
+
+def _detectar_tipo_proceso(texto_norm: str) -> str:
+    if "insolvencia" in texto_norm:
+        return "Insolvencia de persona natural no comerciante"
+    if "cobro de cartera" in texto_norm or "contrato marco" in texto_norm:
+        return "Gestión, recuperación y cobro de cartera empresarial (B2B)"
+    if "registro civil" in texto_norm or "notarial" in texto_norm:
+        return "Trámites notariales / registrales"
+    if "cesación de efectos civiles" in texto_norm or "divorcio" in texto_norm or "sociedad conyugal" in texto_norm:
+        return "Derecho de familia — Divorcio / Cesación de efectos civiles"
+    if "cuota alimentaria" in texto_norm or "alimentos" in texto_norm:
+        return "Derecho de familia — Cuota alimentaria"
+    return "Insolvencia de persona natural no comerciante"
+
+
+def analizar_pdf(nombre_archivo: str, data: bytes) -> Dict[str, Any]:
+    """Extrae metadatos estructurados de un solo PDF juridico."""
+    texto = _extraer_texto_pdf(data, max_paginas=2)
+    texto_plano = re.sub(r"\s+", " ", texto)
+    texto_norm = texto_plano.lower()
+
+    cat_doc = _detectar_categoria_doc(nombre_archivo, texto_norm)
+    tipo_proceso = _detectar_tipo_proceso(texto_norm)
+
+    # 1. Persona Juridica vs Natural
+    m_pj = re.search(
+        r"([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ0-9\s\.\-&]+S\.A\.S\.?),?\s+sociedad.*?(?:NIT\s*([0-9\.\-]+))",
+        texto_plano,
+    )
+    rep_nombre = ""
+    rep_doc = ""
+    tipo_persona = "Persona Natural"
+    tipo_doc = "C.C."
+    num_doc = ""
+    nombre_cliente = ""
+    pais_emisor = "Colombia"
+
+    if m_pj:
+        tipo_persona = "Persona Jurídica"
+        tipo_doc = "NIT"
+        nombre_cliente = m_pj.group(1).strip().strip(",")
+        num_doc = _solo_digitos(m_pj.group(2))
+        m_rep = re.search(
+            r"representada por (?:el señor |la señora )?([A-ZÁÉÍÓÚÑ\s]{5,60}?),.*?cédula de ciudadanía No\.?\s*([0-9\.]+)",
+            texto_plano,
+            flags=re.IGNORECASE,
+        )
+        if m_rep:
+            rep_nombre = m_rep.group(1).strip().title()
+            rep_doc = _solo_digitos(m_rep.group(2))
+    else:
+        # Buscar pasaporte extranjero
+        m_pas = re.search(
+            r"([A-ZÁÉÍÓÚÑ\s]{6,60}?),\s+mayor de edad,\s+ciudadan[oa] de (?:los )?([^,]+),\s+identificad[oa] con pasaporte.*?No\.?\s*([A-Z0-9]+)",
+            texto_plano,
+            flags=re.IGNORECASE,
+        )
+        if m_pas:
+            tipo_doc = "Pasaporte"
+            nombre_cliente = m_pas.group(1).strip().title()
+            pais_emisor = m_pas.group(2).strip()
+            num_doc = m_pas.group(3).strip()
+        else:
+            # Persona natural con C.C. o C.E. (ignorando a la abogada)
+            for m in re.finditer(
+                r"([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ\s]{5,60}?),\s+mayor de edad,\s+identificad[oa] con (cédula de ciudadanía|cédula de extranjería) No\.?\s*([0-9\.]+)",
+                texto_plano,
+                flags=re.IGNORECASE,
+            ):
+                cand_doc = _solo_digitos(m.group(3))
+                if cand_doc == CC_ABOGADA:
+                    continue
+                nombre_cliente = m.group(1).strip().title()
+                tipo_doc = "C.E." if "extranjer" in m.group(2).lower() else "C.C."
+                num_doc = cand_doc
+                break
+
+    # 2. Correos (excluye el de la abogada)
+    emails = [
+        e.strip(".,;:")
+        for e in re.findall(r"[\w\.\+\-]+@[\w\-]+\.[\w\.\-]+", texto_plano)
+        if e.strip(".,;:").lower() != EMAIL_ABOGADA
+    ]
+    emails_unicos = list(dict.fromkeys(emails))
+    email_principal = emails_unicos[0] if emails_unicos else ""
+    email_secundario = emails_unicos[1] if len(emails_unicos) > 1 else ""
+
+    # 3. Telefono / celular
+    m_tel = re.search(r"(\+?\d[\d\s\(\)\-]{8,18}\d)", texto_plano)
+    telefono = m_tel.group(1).strip() if m_tel else ""
+    if _solo_digitos(telefono) in (num_doc, CC_ABOGADA):
+        telefono = ""
+
+    # 4. Radicado (23 digitos o corto tipo 2025-019)
+    radicado = ""
+    m_rad23 = re.search(r"\b(\d{23})\b", texto_plano)
+    m_rad_c = re.search(r"radicado No\.?\s*([0-9]{4}\-[0-9]{2,6})", texto_plano, flags=re.IGNORECASE)
+    if m_rad23:
+        radicado = m_rad23.group(1)
+    elif m_rad_c:
+        radicado = m_rad_c.group(1)
+
+    # 5. Juzgado
+    juzgado = ""
+    m_juz = re.search(r"(JUZGADO\s+[A-ZÁÉÍÓÚÑ0-9\s]{5,80}?)(?:,|con fundamento|\.|$)", texto_plano)
+    if m_juz:
+        juzgado = m_juz.group(1).strip().title()
+
+    return {
+        "nombre_archivo": nombre_archivo,
+        "categoria_doc": cat_doc,
+        "tipo_persona": tipo_persona,
+        "tipo_doc": tipo_doc,
+        "documento": num_doc,
+        "nombre_cliente": nombre_cliente,
+        "pais_emisor": pais_emisor,
+        "rep_legal_nombre": rep_nombre,
+        "rep_legal_doc": rep_doc,
+        "email_principal": email_principal,
+        "email_secundario": email_secundario,
+        "telefono": telefono,
+        "tipo_proceso": tipo_proceso,
+        "radicado": radicado or "Sin radicado asignado",
+        "juzgado": juzgado,
+        "sin_texto": len(texto_plano.strip()) < 40,
+    }
+
+
+def agrupar_por_expediente(resultados: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Agrupa multiples PDFs que pertenecen al mismo cliente / documento."""
+    grupos: Dict[str, Dict[str, Any]] = {}
+    sin_id: List[Dict[str, Any]] = []
+
+    for r in resultados:
+        clave = r.get("documento") or ""
+        if not clave:
+            sin_id.append(r)
+            continue
+        if clave not in grupos:
+            grupos[clave] = {**r, "archivos": [r["nombre_archivo"]], "categorias": [r["categoria_doc"]]}
+        else:
+            g = grupos[clave]
+            g["archivos"].append(r["nombre_archivo"])
+            g["categorias"].append(r["categoria_doc"])
+            for campo in ("nombre_cliente", "email_principal", "email_secundario", "telefono", "juzgado", "rep_legal_nombre", "rep_legal_doc"):
+                if not g.get(campo) and r.get(campo):
+                    g[campo] = r[campo]
+            if g.get("radicado") == "Sin radicado asignado" and r.get("radicado") != "Sin radicado asignado":
+                g["radicado"] = r["radicado"]
+
+    lista = list(grupos.values())
+    if sin_id:
+        for s in sin_id:
+            lista.append({**s, "archivos": [s["nombre_archivo"]], "categorias": [s["categoria_doc"]]})
+    return lista

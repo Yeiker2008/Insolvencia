@@ -1494,7 +1494,17 @@ elif st.session_state.pagina_actual == 'Nuevo':
     mostrar_barra_cupo(len(df_activos), 'procesos')
     st.markdown("<h1>Gestión de Expedientes</h1>", unsafe_allow_html=True)
     
-    tab_nuevo, tab_editar = st.tabs(["➕ Apertura de Nuevo Caso", "✏️ Modificar Expediente Existente"])
+    tab_auto, tab_nuevo, tab_editar = st.tabs(["🤖 Carga inteligente (PDFs)", "➕ Apertura Manual", "✏️ Modificar Existente"])
+    with tab_auto:
+        render_carga_inteligente_pdfs(
+            df_cli,
+            leer_tabla,
+            guardar_tabla,
+            estructurar_carpetas,
+            obtener_id_subcarpeta_fn=obtener_id_subcarpeta_drive,
+            subir_drive_fn=subir_archivo_directo_drive,
+            crear_subcarpeta_fn=crear_subcarpeta_cliente_drive,
+        )
     
     with tab_nuevo:
         tipo_ingreso_exp = render_selector_tipo_ingreso()
