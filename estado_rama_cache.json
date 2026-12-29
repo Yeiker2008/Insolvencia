@@ -2,6 +2,8 @@
   "2408|11001400304020260071900": {
     "id_proceso": 3283005251,
     "ultima_actuacion_id": "3952689001",
-    "ultima_revision": "2026-12-28T20:12:57.495466"
+    "veces_avisada": 2,
+    "ultimo_dia_aviso": "2026-12-28",
+    "ultima_revision": "2026-12-28T23:20:10.625778"
   }
 }
