@@ -545,7 +545,11 @@ def render_carga_inteligente_pdfs(
                         "Email": g.get("email_principal", ""),
                         "Telefono": g.get("telefono", ""),
                         "Estado": "Activo",
+                        "Senal": "0",
                     })
+                    for col_num in ("Deuda", "Honorarios", "Pagado", "Cuota", "Score"):
+                        if col_num in fila_cli and not str(fila_cli[col_num]).strip():
+                            fila_cli[col_num] = "0"
                     nuevos_cli.append(fila_cli)
                     ceds_existentes.add(doc_dig)
 
@@ -898,3 +902,101 @@ def render_exportador_reporte_diario(df_activos: pd.DataFrame, leer_tabla_fn) ->
         bloques.append(_construir_bloque_reporte(nom, rad, t_proc, docs_lista, est, hon_txt))
 
     st.code("\n\n".join(bloques), language="text")
+
+
+def es_expediente_insolvencia(cc: str, leer_tabla_fn) -> bool:
+    """Devuelve True si el expediente es de Insolvencia PNNC o aun no tiene rama registrada."""
+    df_meta = leer_meta_seguro(leer_tabla_fn)
+    if df_meta.empty:
+        return True
+    mask = df_meta["Cedula"].astype(str).apply(_solo_digitos) == _solo_digitos(cc)
+    if not mask.any():
+        return True
+    tp = str(df_meta[mask].iloc[0].get("Tipo_Proceso") or "").strip()
+    if not tp:
+        return True
+    return _es_insolvencia(tp)
+
+
+def render_resumen_ficha360_adaptativo(cc: str, nom: str, leer_tabla_fn, guardar_tabla_fn, num_actuaciones: int = 0) -> None:
+    """Resumen principal de Ficha 360 para expedientes NO-Insolvencia (sin Deudas/Acreedores)."""
+    df_meta = leer_meta_seguro(leer_tabla_fn)
+    df_paq = leer_paquete_seguro(leer_tabla_fn)
+
+    mask = df_meta["Cedula"].astype(str).apply(_solo_digitos) == _solo_digitos(cc) if not df_meta.empty else pd.Series(dtype=bool)
+    meta_cli = df_meta[mask] if not df_meta.empty else pd.DataFrame()
+    docs_cli = df_paq[df_paq["Cedula"].astype(str).apply(_solo_digitos) == _solo_digitos(cc)] if not df_paq.empty else pd.DataFrame()
+
+    m0 = meta_cli.iloc[0].to_dict() if not meta_cli.empty else {}
+    tipo_proc = str(m0.get("Tipo_Proceso") or "Otro proceso jurídico")
+    etapa_act = str(m0.get("Etapa_Actual") or "Contractual")
+    rad_act = str(m0.get("Numero_Radicado") or "Sin radicado asignado")
+    juz_act = str(m0.get("Juzgado_Entidad") or "")
+    mod_h = str(m0.get("Modalidad_Honorarios") or "Por definir")
+    val_h = _a_entero(m0.get("Valor_Honorarios"))
+    pct_h = str(m0.get("Porcentaje_Exito") or "")
+    pag_h = _a_entero(m0.get("Honorarios_Pagados"))
+    forma_h = str(m0.get("Forma_Pago") or "")
+    saldo_h = max(0, val_h - pag_h) if val_h > 0 else 0
+
+    st.info(f"📁 **{tipo_proc}** · Etapa: **`{etapa_act}`** · Radicado: **`{rad_act}`**" + (f" · Entidad: **{juz_act}**" if juz_act else ""))
+
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Honorarios pactados", pct_h if mod_h == "Cuota de éxito (%)" and pct_h else _fmt_cop(val_h))
+    k2.metric("Saldo pendiente", "Según recaudo" if mod_h == "Cuota de éxito (%)" else _fmt_cop(saldo_h))
+    k3.metric("Documentos cargados", len(docs_cli))
+    k4.metric("Actuaciones", int(num_actuaciones))
+
+    if forma_h:
+        st.caption(f"Modalidad: **{mod_h}** · Forma de pago: **{forma_h}** · Abonado: **{_fmt_cop(pag_h) if pag_h > 0 else '$0'}**")
+    if str(m0.get("Tipo_Persona", "")) == "Persona Jurídica":
+        st.caption(f"Persona Jurídica · Rep. Legal: **{m0.get('Rep_Legal_Nombre', '')}** ({m0.get('Rep_Legal_Doc', '')})")
+    elif str(m0.get("Tipo_Doc", "")) == "Pasaporte":
+        st.caption(f"Extranjero · Pasaporte ({m0.get('Pais_Emisor', '')})")
+
+    with st.expander("Editar rama, radicado y honorarios de este expediente", expanded=False):
+        with st.form(f"form_res_hon_{cc}"):
+            eh1, eh2 = st.columns(2)
+            idx_tp = TIPOS_PROCESO.index(tipo_proc) if tipo_proc in TIPOS_PROCESO else len(TIPOS_PROCESO) - 1
+            nuevo_tp = eh1.selectbox("Rama / tipo de proceso", TIPOS_PROCESO, index=idx_tp)
+            idx_et = ETAPAS_EXP.index(etapa_act) if etapa_act in ETAPAS_EXP else 0
+            nueva_et = eh2.selectbox("Etapa actual", ETAPAS_EXP, index=idx_et)
+
+            er1, er2 = st.columns(2)
+            nuevo_rad = er1.text_input("Radicado", value=rad_act)
+            nuevo_juz = er2.text_input("Juzgado / notaría / entidad", value=juz_act)
+
+            em1, em2, em3 = st.columns(3)
+            idx_mh = MODALIDADES_HONORARIOS.index(mod_h) if mod_h in MODALIDADES_HONORARIOS else 3
+            n_mod = em1.selectbox("Modalidad honorarios", MODALIDADES_HONORARIOS, index=idx_mh)
+            n_val = em2.text_input("Valor pactado (COP)", value=str(val_h) if val_h > 0 else "")
+            n_pag = em3.text_input("Pagado / abonado (COP)", value=str(pag_h) if pag_h > 0 else "0")
+
+            ef1, ef2 = st.columns([1, 2])
+            n_pct = ef1.text_input("% éxito (si aplica)", value=pct_h, placeholder="Ej: 25%")
+            n_forma = ef2.text_input("Forma de pago", value=forma_h, placeholder="Ej: 12 cuotas de $500.000")
+
+            if st.form_submit_button("Guardar cambios"):
+                campos_upd = {
+                    "Tipo_Proceso": nuevo_tp,
+                    "Etapa_Actual": nueva_et,
+                    "Numero_Radicado": nuevo_rad.strip() or "Sin radicado asignado",
+                    "Juzgado_Entidad": nuevo_juz.strip(),
+                    "Modalidad_Honorarios": n_mod,
+                    "Valor_Honorarios": _solo_digitos(n_val),
+                    "Porcentaje_Exito": n_pct.strip(),
+                    "Forma_Pago": n_forma.strip(),
+                    "Honorarios_Pagados": _solo_digitos(n_pag),
+                }
+                if not meta_cli.empty:
+                    idx_row = meta_cli.index[0]
+                    for k_u, v_u in campos_upd.items():
+                        df_meta.at[idx_row, k_u] = v_u
+                else:
+                    fila_nueva = {c: "" for c in COLS_META}
+                    fila_nueva["Cedula"] = str(cc)
+                    fila_nueva.update(campos_upd)
+                    df_meta = pd.concat([df_meta, pd.DataFrame([fila_nueva])], ignore_index=True)
+                guardar_tabla_fn(df_meta, "expedientes_meta")
+                st.success("Expediente actualizado.")
+                st.rerun()

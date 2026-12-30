@@ -27,7 +27,11 @@ from nuevos_modulos import (
     render_resultado_cpnu_cards,
 )
 from rama_judicial import revisar_radicado_completo, limpiar_radicado
-from paquete_juridico import render_campos_persona_y_proceso, render_paquete_documental_ficha, render_exportador_reporte_diario, leer_meta_seguro, COLS_META, render_carga_inteligente_pdfs
+from paquete_juridico import (
+    render_campos_persona_y_proceso, render_paquete_documental_ficha, render_exportador_reporte_diario, leer_meta_seguro, COLS_META, render_carga_inteligente_pdfs,
+    es_expediente_insolvencia,
+    render_resumen_ficha360_adaptativo,
+)
 from planes_guard import mostrar_barra_cupo, puede_crear_proceso, render_bloqueo_plan
 from herramientas_pro import render_carga_masiva, render_prelacion_ley1564, render_alerta_inactividad
 from portal_entrada import (
@@ -1649,7 +1653,7 @@ elif st.session_state.pagina_actual == 'Contratos':
         cli_sel = st.selectbox("Expediente:", df_activos["Cedula"].astype(str) + " - " + df_activos["Nombre"], index=idx_foco(df_activos["Cedula"].astype(str) + " - " + df_activos["Nombre"]))
         cc_s, nom_s = cli_sel.split(" - ")[0], cli_sel.split(" - ")[1]
         data_c = df_activos[df_activos["Cedula"].astype(str) == cc_s].iloc[0]
-        senal, tel_c = int(data_c["Senal"]), str(data_c.get("Telefono", ""))
+        senal, tel_c = int(float(str(data_c.get("Senal") or 0).strip() or 0)), str(data_c.get("Telefono", ""))
         rb = estructurar_carpetas(cc_s, nom_s)
         
         mostrar_boveda(cc_s, nom_s)
@@ -2192,18 +2196,21 @@ elif st.session_state.pagina_actual == 'Ficha':
         nombres_tabs = ["Resumen", "Acreedores", "Actuaciones", "Agenda"] + (["Finanzas"] if es_jefa() else []) + ["Paquete Documental", "Correspondencia (.xlsm)", "Desprendibles"]
         tabs_f = st.tabs(nombres_tabs)
         with tabs_f[0]:
-            m1, m2, m3, m4 = st.columns(4)
-            m1.metric("Deuda declarada", f"$ {limpiar_num(dato['Deuda_Est']):,.0f}")
-            m2.metric("Deuda inventariada", f"$ {deuda_reg:,.0f}")
-            m3.metric("Acreedores", len(acr_f))
-            m4.metric("Actuaciones", len(act_f))
-            dif = limpiar_num(dato['Deuda_Est']) - deuda_reg
-            if len(acr_f) == 0:
-                st.info("Aún no hay acreedores inventariados. Regístralos en Pasivos para poder simular una propuesta.")
-            elif abs(dif) > 1:
-                st.warning(f"La deuda declarada y la inventariada difieren en $ {abs(dif):,.0f}. Conviene conciliarlas con los certificados de los acreedores.")
+            if not es_expediente_insolvencia(cc_f, leer_tabla):
+                render_resumen_ficha360_adaptativo(cc_f, nom_f, leer_tabla, guardar_tabla)
             else:
-                st.success("La deuda declarada coincide con la inventariada.")
+                m1, m2, m3, m4 = st.columns(4)
+                m1.metric("Deuda declarada", f"$ {limpiar_num(dato['Deuda_Est']):,.0f}")
+                m2.metric("Deuda inventariada", f"$ {deuda_reg:,.0f}")
+                m3.metric("Acreedores", len(acr_f))
+                m4.metric("Actuaciones", len(act_f))
+                dif = limpiar_num(dato['Deuda_Est']) - deuda_reg
+                if len(acr_f) == 0:
+                    st.info("Aún no hay acreedores inventariados. Regístralos en Pasivos para poder simular una propuesta.")
+                elif abs(dif) > 1:
+                    st.warning(f"La deuda declarada y la inventariada difieren en $ {abs(dif):,.0f}. Conviene conciliarlas con los certificados de los acreedores.")
+                else:
+                    st.success("La deuda declarada coincide con la inventariada.")
         with tabs_f[1]:
             if acr_f.empty:
                 st.markdown("<div class='vacio'>Sin acreedores registrados.</div>", unsafe_allow_html=True)
