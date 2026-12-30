@@ -373,7 +373,30 @@ def aplicar_tema_walaw() -> None:
             font-size: 11.5px;
             margin-top: 6px;
         }
-        </style>
+        
+/* === v21.1 Fix buscador visible + estetica uniforme === */
+input[placeholder*="Buscar"],
+input[aria-label*="Buscar"] {
+    background-color: #1E293B !important;
+    color: #FFFFFF !important;
+    -webkit-text-fill-color: #FFFFFF !important;
+    caret-color: #FFFFFF !important;
+    border: 1.5px solid rgba(255, 255, 255, 0.35) !important;
+    border-radius: 10px !important;
+    padding: 8px 12px !important;
+}
+input[placeholder*="Buscar"]::placeholder,
+input[aria-label*="Buscar"]::placeholder {
+    color: rgba(255, 255, 255, 0.72) !important;
+    -webkit-text-fill-color: rgba(255, 255, 255, 0.72) !important;
+}
+[data-testid="stFileUploaderDropzone"] {
+    background-color: #FFFFFF !important;
+    border: 1px dashed #CBD5E1 !important;
+    border-radius: 12px !important;
+}
+
+</style>
         """,
         unsafe_allow_html=True,
     )

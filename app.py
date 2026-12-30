@@ -1871,9 +1871,9 @@ elif st.session_state.pagina_actual == 'Contratos':
                 archivos_list = listar_y_descargar_archivos_drive(sub_id)
                 arch_drive = [a['name'] for a in archivos_list]
 
-            if not es_expediente_insolvencia(cc, leer_tabla):
+            if not es_expediente_insolvencia(str(data_c.get("Cedula", "")), leer_tabla):
                 render_fase1_adaptativa(
-                    cc, nom, leer_tabla, guardar_tabla,
+                    str(data_c.get("Cedula", "")), nom, leer_tabla, guardar_tabla,
                     obtener_id_subcarpeta_fn=obtener_id_subcarpeta_drive,
                     subir_drive_fn=subir_archivo_directo_drive,
                     crear_subcarpeta_fn=crear_subcarpeta_cliente_drive,
