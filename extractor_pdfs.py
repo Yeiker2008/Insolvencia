@@ -1,10 +1,11 @@
 """
-extractor_pdfs.py (v18: OCR gratis Tesseract + PDF/JPG/JPEG/PNG + exclusion dinamica de abogado por firma)
-1. Si es PDF digital: lectura instantanea con pypdf.
-2. Si es PDF escaneado (ej. CamScanner) o imagen (JPG/PNG): OCR automatico
-   en espanol con Tesseract (pypdfium2 + pytesseract + Pillow).
-3. Agrupa automaticamente todos los archivos por documento (C.C., C.E., NIT o Pasaporte)
-   evitando duplicados y excluyendo dinamicamente los datos del abogado / firma activa.
+extractor_pdfs.py (v19)
+Extractor inteligente por lotes (PDF digital + OCR Tesseract para escaneos/JPG/PNG):
+- Exclusion dinamica del abogado/firma activa
+- Categorias juridicas ampliadas (insolvencia, cartera B2B, familia, civil, contractual,
+  laboral/prestaciones, notarial/registral, penal/administrativo/constitucional)
+- Extraccion automatica de honorarios (fijos, por etapas, cuota de exito % y forma de pago)
+- Agrupacion sin duplicados por documento (C.C., C.E., NIT o Pasaporte)
 """
 
 from __future__ import annotations
@@ -27,7 +28,6 @@ def _normalizar_exclusiones(
     abogados_cc_excluir: Optional[Iterable[str]] = None,
     abogados_email_excluir: Optional[Iterable[str]] = None,
 ) -> Tuple[Set[str], Set[str]]:
-    """Construye los conjuntos normalizados de cedulas y correos de abogados a ignorar."""
     ccs: Set[str] = {CC_ABOGADA}
     emails: Set[str] = {EMAIL_ABOGADA.lower()}
     if abogados_cc_excluir:
@@ -57,11 +57,10 @@ def _ocr_imagen(pil_img) -> str:
             return ""
 
 
-def _extraer_texto(nombre_archivo: str, data: bytes, max_paginas: int = 3) -> Tuple[str, str]:
-    """Devuelve (texto_extraido, metodo: 'Digital' | 'OCR' | 'Sin lectura')."""
+def _extraer_texto(nombre_archivo: str, data: bytes, max_paginas: int = 12) -> Tuple[str, str]:
+    """Lee PDF completo (hasta max_paginas para capturar clausula de honorarios) o imagen con OCR."""
     nom_low = nombre_archivo.lower()
 
-    # Caso 1: Imagen directa (JPG, JPEG, PNG)
     if nom_low.endswith((".jpg", ".jpeg", ".png")):
         try:
             from PIL import Image
@@ -72,7 +71,6 @@ def _extraer_texto(nombre_archivo: str, data: bytes, max_paginas: int = 3) -> Tu
         except Exception:
             return "", "Sin lectura"
 
-    # Caso 2: PDF (intenta digital primero)
     texto_digital = ""
     try:
         reader = PdfReader(io.BytesIO(data))
@@ -84,13 +82,13 @@ def _extraer_texto(nombre_archivo: str, data: bytes, max_paginas: int = 3) -> Tu
     if len(texto_digital) >= 40:
         return texto_digital, "Digital"
 
-    # Fallback: PDF escaneado -> renderizar con pypdfium2 y aplicar OCR
+    # PDF escaneado: OCR en las primeras 3 paginas para mantener velocidad
     try:
         import pypdfium2 as pdfium
 
         doc = pdfium.PdfDocument(data)
         partes_ocr = []
-        for idx in range(min(len(doc), max_paginas)):
+        for idx in range(min(len(doc), 3)):
             page = doc[idx]
             bitmap = page.render(scale=2)
             pil_img = bitmap.to_pil()
@@ -116,17 +114,114 @@ def _detectar_categoria_doc(nombre_archivo: str, texto_norm: str) -> str:
 
 
 def _detectar_tipo_proceso(texto_norm: str) -> str:
-    if "insolvencia" in texto_norm:
+    cab = texto_norm[:3500]
+    if "insolvencia de persona natural" in cab or "negociación de deudas" in cab:
         return "Insolvencia de persona natural no comerciante"
-    if "cobro de cartera" in texto_norm or "contrato marco" in texto_norm:
+    if "cobro de cartera" in cab or "contrato marco" in cab or "recuperación de cartera" in cab:
         return "Gestión, recuperación y cobro de cartera empresarial (B2B)"
-    if "registro civil" in texto_norm or "notarial" in texto_norm:
+    if "registro civil" in cab or "trámite notarial" in cab or "escritura pública" in cab:
         return "Trámites notariales / registrales"
-    if "cesación de efectos civiles" in texto_norm or "divorcio" in texto_norm or "sociedad conyugal" in texto_norm:
+    if "cesación de efectos civiles" in cab or "divorcio" in cab or "sociedad conyugal" in cab:
         return "Derecho de familia — Divorcio / Cesación de efectos civiles"
-    if "cuota alimentaria" in texto_norm or "alimentos" in texto_norm:
+    if "cuota alimentaria" in cab or "fijación de cuota de alimentos" in cab or "alimentos" in cab:
         return "Derecho de familia — Cuota alimentaria"
-    return "Insolvencia de persona natural no comerciante"
+    if "prestaciones sociales" in cab or "derecho laboral" in cab or "despido" in cab or "indemnización laboral" in cab:
+        return "Derecho laboral / prestaciones sociales"
+    if "responsabilidad civil" in cab or "incumplimiento contractual" in cab or "proceso civil" in cab or "reivindicatorio" in cab or "ejecutivo" in cab:
+        return "Derecho civil / contractual"
+    if "tutela" in cab or "derecho penal" in cab or "administrativo" in cab or "nulidad y restablecimiento" in cab:
+        return "Derecho penal / administrativo / constitucional"
+    return "Otro proceso jurídico"
+
+
+def _limpiar_monto(txt: str) -> str:
+    dig = re.sub(r"[^\d]", "", str(txt or ""))
+    return dig if dig and int(dig) >= 10000 else ""
+
+
+def _fmt_cop(dig: str) -> str:
+    if not dig:
+        return ""
+    try:
+        return f"${int(dig):,}".replace(",", ".")
+    except Exception:
+        return f"${dig}"
+
+
+def _extraer_honorarios(texto_plano: str) -> Dict[str, str]:
+    """Extrae modalidad, valor total COP, porcentaje de exito y forma de pago de la clausula de honorarios."""
+    res = {
+        "modalidad_honorarios": "Por definir",
+        "valor_honorarios": "",
+        "porcentaje_exito": "",
+        "forma_pago": "",
+    }
+    m_sec = re.search(
+        r"(?:SEGUNDA|TERCERA|CUARTA|QUINTA)\.\s+HONORARIOS\s+PROFESIONALES[^\n]{0,40}(.{0,4500})",
+        texto_plano,
+        flags=re.IGNORECASE,
+    )
+    if not m_sec:
+        return res
+    bloque = m_sec.group(1)
+
+    # 1. Caso porcentaje / cuota de exito
+    m_pct = re.search(
+        r"(?:equivalentes al|porcentaje del?)\s+[A-Za-záéíóúñ\s]+\(\s*(\d{1,2})\s*%\s*\)",
+        bloque,
+        flags=re.IGNORECASE,
+    )
+    if m_pct:
+        pct = m_pct.group(1)
+        res["modalidad_honorarios"] = "Cuota de éxito (%)"
+        res["porcentaje_exito"] = f"{pct}%"
+        res["forma_pago"] = f"{pct}% sobre valores efectivamente recuperados"
+        return res
+
+    # 2. Caso por etapas (ej. 1. Honorarios ... 2. Honorarios ...)
+    m_etapa1 = re.search(r"1\.\s+Honorarios[^$]{0,600}\$\s*([\d\.]+)", bloque, flags=re.IGNORECASE)
+    m_etapa2 = re.search(r"2\.\s+Honorarios[^$]{0,600}\$\s*([\d\.]+)", bloque, flags=re.IGNORECASE)
+    if m_etapa1 and m_etapa2:
+        v1 = _limpiar_monto(m_etapa1.group(1))
+        v2 = _limpiar_monto(m_etapa2.group(1))
+        if v1 and v2:
+            res["modalidad_honorarios"] = "Por etapas"
+            res["valor_honorarios"] = v1
+            res["forma_pago"] = f"Etapa 1: {_fmt_cop(v1)} | Etapa 2 (eventual): {_fmt_cop(v2)}"
+            return res
+
+    # 3. Caso honorarios fijos
+    m_fijo = re.search(
+        r"(?:suma\s+(?:total\s+)?de|honorarios\s+profesionales\s+fijos[^$]{0,120})\s*[^$]{0,140}\$\s*([\d\.]+)",
+        bloque,
+        flags=re.IGNORECASE,
+    )
+    if not m_fijo:
+        m_fijo = re.search(r"\$\s*([\d]{1,3}(?:\.[\d]{3}){2,3})", bloque)
+    if m_fijo:
+        val = _limpiar_monto(m_fijo.group(1))
+        if val:
+            res["modalidad_honorarios"] = "Fijo"
+            res["valor_honorarios"] = val
+
+            m_nc = re.search(
+                r"(?:en|mediante)\s+(?:[a-záéíóúñ]+\s+)?\((\d{1,2})\)\s+cuotas\s+mensuales[^$]{0,120}\$\s*([\d\.]+)",
+                bloque,
+                flags=re.IGNORECASE,
+            )
+            if m_nc:
+                n_c = m_nc.group(1)
+                v_c = _limpiar_monto(m_nc.group(2))
+                res["forma_pago"] = f"{n_c} cuotas mensuales de {_fmt_cop(v_c)}" if v_c else f"{n_c} cuotas mensuales"
+            else:
+                m_cm = re.search(r"cuotas\s+mensuales\s+sucesivas\s+de[^$]{0,100}\$\s*([\d\.]+)", bloque, flags=re.IGNORECASE)
+                if not m_cm:
+                    m_cm = re.search(r"\$\s*([\d\.]+)\)?\s*(?:M/CTE|COP)?\s*mensuales", bloque, flags=re.IGNORECASE)
+                if m_cm:
+                    v_c = _limpiar_monto(m_cm.group(1))
+                    if v_c:
+                        res["forma_pago"] = f"Cuotas mensuales de {_fmt_cop(v_c)}"
+    return res
 
 
 def analizar_pdf(
@@ -135,15 +230,21 @@ def analizar_pdf(
     abogados_cc_excluir: Optional[Iterable[str]] = None,
     abogados_email_excluir: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
-    """Analiza un PDF o imagen (JPG/PNG), usando OCR automatico y excluyendo abogados de la firma activa."""
+    """Analiza un PDF o imagen (JPG/PNG), usando OCR automatico y extrayendo cliente, proceso y honorarios."""
     ccs_excluir, emails_excluir = _normalizar_exclusiones(abogados_cc_excluir, abogados_email_excluir)
 
-    texto, metodo = _extraer_texto(nombre_archivo, data, max_paginas=3)
+    texto, metodo = _extraer_texto(nombre_archivo, data, max_paginas=12)
     texto_plano = re.sub(r"\s+", " ", texto)
     texto_norm = texto_plano.lower()
 
     cat_doc = _detectar_categoria_doc(nombre_archivo, texto_norm)
     tipo_proceso = _detectar_tipo_proceso(texto_norm)
+    hon = _extraer_honorarios(texto_plano) if cat_doc == "Contrato principal" else {
+        "modalidad_honorarios": "Por definir",
+        "valor_honorarios": "",
+        "porcentaje_exito": "",
+        "forma_pago": "",
+    }
 
     rep_nombre = ""
     rep_doc = ""
@@ -172,7 +273,6 @@ def analizar_pdf(
             rep_nombre = m_rep.group(1).strip().title()
             rep_doc = _solo_digitos(m_rep.group(2))
     else:
-        # Pasaporte extranjero
         m_pas = re.search(
             r"([A-ZÁÉÍÓÚÑ\s]{6,60}?),\s+mayor de edad,\s+ciudadan[oa] de (?:los )?([^,]+),\s+identificad[oa] con pasaporte.*?No\.?\s*([A-Z0-9]+)",
             texto_plano,
@@ -184,7 +284,6 @@ def analizar_pdf(
             pais_emisor = m_pas.group(2).strip()
             num_doc = m_pas.group(3).strip()
         else:
-            # C.C. o C.E. (ignorando dinamicamente los abogados de la firma activa)
             for m in re.finditer(
                 r"([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ\s]{5,60}?),\s+mayor de edad,\s+identificad[oa] con (cédula de ciudadanía|cédula de extranjería) No\.?\s*([0-9\.]+)",
                 texto_plano,
@@ -198,7 +297,6 @@ def analizar_pdf(
                 num_doc = cand_doc
                 break
 
-            # Fallback OCR para escaneos (ej. poder firmado con solo "C.C. No. ...")
             if not num_doc:
                 for m_cc in re.finditer(
                     r"(?:C\.?C\.?|cédula(?:\s+de\s+ciudadanía)?)\s*(?:No\.?|N°|#)?\s*([0-9][0-9\.\s]{6,13}[0-9])",
@@ -259,12 +357,16 @@ def analizar_pdf(
         "tipo_proceso": tipo_proceso,
         "radicado": radicado or "Sin radicado asignado",
         "juzgado": juzgado,
+        "modalidad_honorarios": hon["modalidad_honorarios"],
+        "valor_honorarios": hon["valor_honorarios"],
+        "porcentaje_exito": hon["porcentaje_exito"],
+        "forma_pago": hon["forma_pago"],
         "sin_texto": not bool(num_doc),
     }
 
 
 def agrupar_por_expediente(resultados: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Agrupa multiples archivos (PDF/JPG/PNG) del mismo cliente sin duplicarlo."""
+    """Agrupa multiples archivos (PDF/JPG/PNG) del mismo cliente sin duplicarlo y fusiona honorarios."""
     grupos: Dict[str, Dict[str, Any]] = {}
     sin_id: List[Dict[str, Any]] = []
 
@@ -293,9 +395,14 @@ def agrupar_por_expediente(resultados: List[Dict[str, Any]]) -> List[Dict[str, A
                 "juzgado",
                 "rep_legal_nombre",
                 "rep_legal_doc",
+                "valor_honorarios",
+                "porcentaje_exito",
+                "forma_pago",
             ):
                 if not g.get(campo) and r.get(campo):
                     g[campo] = r[campo]
+            if g.get("modalidad_honorarios") == "Por definir" and r.get("modalidad_honorarios") != "Por definir":
+                g["modalidad_honorarios"] = r["modalidad_honorarios"]
             if g.get("radicado") == "Sin radicado asignado" and r.get("radicado") != "Sin radicado asignado":
                 g["radicado"] = r["radicado"]
 
