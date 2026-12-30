@@ -1,6 +1,7 @@
 # ISOLVENCIAS APP
 
 import streamlit as st
+from checklists_ramas import render_fase1_adaptativa
 import pandas as pd
 import os
 import shutil
@@ -1870,35 +1871,43 @@ elif st.session_state.pagina_actual == 'Contratos':
                 archivos_list = listar_y_descargar_archivos_drive(sub_id)
                 arch_drive = [a['name'] for a in archivos_list]
 
-            st.markdown(f"<h3 style='font-size:18px;'>Fase 1: Recolección Documental ({len(arch_drive)}/8)</h3>", unsafe_allow_html=True)
-            docs = ["1. CÉDULA", "2. CERTIFICADO REDAM", "3. DATACRÉDITO", "4. CERTIFICADO SIMIT", "5. CERTIFICADO RAMA", "6. CERTIFICADO RUNT", "7. TRADICIÓN Y LIBERTAD", "8. CERTIFICADO RUES"]
+            if not es_expediente_insolvencia(cc, leer_tabla):
+                render_fase1_adaptativa(
+                    cc, nom, leer_tabla, guardar_tabla,
+                    obtener_id_subcarpeta_fn=obtener_id_subcarpeta_drive,
+                    subir_drive_fn=subir_archivo_directo_drive,
+                    crear_subcarpeta_fn=crear_subcarpeta_cliente_drive,
+                )
+            else:
+                st.markdown(f"<h3 style='font-size:18px;'>Fase 1: Recolección Documental ({len(arch_drive)}/8)</h3>", unsafe_allow_html=True)
+                docs = ["1. CÉDULA", "2. CERTIFICADO REDAM", "3. DATACRÉDITO", "4. CERTIFICADO SIMIT", "5. CERTIFICADO RAMA", "6. CERTIFICADO RUNT", "7. TRADICIÓN Y LIBERTAD", "8. CERTIFICADO RUES"]
             
-            c_a, c_b = st.columns(2)
-            for i, d in enumerate(docs):
-                col = c_a if i < 4 else c_b
-                nombre_corto = d.split(". ")[1]
+                c_a, c_b = st.columns(2)
+                for i, d in enumerate(docs):
+                    col = c_a if i < 4 else c_b
+                    nombre_corto = d.split(". ")[1]
                 
-                if any(nombre_corto in f for f in arch_drive): 
-                    col.success(f"✔️ {d}")
-                else:
-                    upl = col.file_uploader(f"📥 Subir: {d}", key=f"auto_up_{cc_s}_{i}")
-                    file_key = f"procesando_{cc_s}_{i}"
+                    if any(nombre_corto in f for f in arch_drive): 
+                        col.success(f"✔️ {d}")
+                    else:
+                        upl = col.file_uploader(f"📥 Subir: {d}", key=f"auto_up_{cc_s}_{i}")
+                        file_key = f"procesando_{cc_s}_{i}"
                     
-                    if upl is not None and st.session_state.get(file_key) != upl.name:
-                        if sub_id:
-                            with st.spinner(f"Subiendo {d} a Google Drive..."):
-                                try:
-                                    nombre_archivo = f"{nombre_corto}_{upl.name}"
-                                    subir_archivo_directo_drive(upl, nombre_archivo, sub_id)
-                                    st.session_state[file_key] = upl.name
+                        if upl is not None and st.session_state.get(file_key) != upl.name:
+                            if sub_id:
+                                with st.spinner(f"Subiendo {d} a Google Drive..."):
+                                    try:
+                                        nombre_archivo = f"{nombre_corto}_{upl.name}"
+                                        subir_archivo_directo_drive(upl, nombre_archivo, sub_id)
+                                        st.session_state[file_key] = upl.name
                                     
-                                    archivos_actualizados = listar_y_descargar_archivos_drive(sub_id)
-                                    if len(archivos_actualizados) >= 8:
-                                        df_cli.loc[df_cli["Cedula"].astype(str) == str(cc_s), "Senal"] = 1
-                                        guardar_tabla(df_cli, "clientes")
-                                except Exception as e:
-                                    st.error(f"❌ ERROR AL SUBIR EL ARCHIVO: {e}")
-                            st.rerun()
+                                        archivos_actualizados = listar_y_descargar_archivos_drive(sub_id)
+                                        if len(archivos_actualizados) >= 8:
+                                            df_cli.loc[df_cli["Cedula"].astype(str) == str(cc_s), "Senal"] = 1
+                                            guardar_tabla(df_cli, "clientes")
+                                    except Exception as e:
+                                        st.error(f"❌ ERROR AL SUBIR EL ARCHIVO: {e}")
+                                st.rerun()
 
         elif senal == 2:
             st.markdown("<h3 style='font-size:18px;'>Fase 3: Recolección de Firmas</h3>", unsafe_allow_html=True)
