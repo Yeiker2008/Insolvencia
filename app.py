@@ -1873,7 +1873,7 @@ elif st.session_state.pagina_actual == 'Contratos':
 
             if not es_expediente_insolvencia(str(data_c.get("Cedula", "")), leer_tabla):
                 render_fase1_adaptativa(
-                    str(data_c.get("Cedula", "")), nom, leer_tabla, guardar_tabla,
+                    str(data_c.get("Cedula", "")), str(data_c.get("Nombre", "")), leer_tabla, guardar_tabla,
                     obtener_id_subcarpeta_fn=obtener_id_subcarpeta_drive,
                     subir_drive_fn=subir_archivo_directo_drive,
                     crear_subcarpeta_fn=crear_subcarpeta_cliente_drive,
